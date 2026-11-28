@@ -91,7 +91,8 @@
         "./skill-creator",
         "./svelte-code-writer",
         "./svelte-core-bestpractices",
-        "./tdd"
+        "./tdd",
+        "./yomiyasu"
       ],
       "source": "./.agents-external-skills",
       "strict": false

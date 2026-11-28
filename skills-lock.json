@@ -1,107 +1,114 @@
 {
-  "version": 1,
+  "version": 2,
   "skills": {
     "daisyui": {
       "source": "saadeghi/daisyui",
       "sourceType": "github",
       "skillPath": "skills/daisyui/SKILL.md",
-      "computedHash": "f70ffeaaa312ed8ef46cf08fc6b0a524f3c7dcc36fc1ec531eba6ef45b259fe5"
+      "computedHash": "56bc98c80f2a5fa9dbcca38947aebf816de29257afb52a6c01a9128fcd761985"
     },
     "docker-expert": {
       "source": "sickn33/antigravity-awesome-skills",
       "sourceType": "github",
       "skillPath": "skills/docker-expert/SKILL.md",
-      "computedHash": "14840bcfb3fad72711975c3413416779ce5b9b14517fb5e326e248314e04f4d6"
+      "computedHash": "6cfda494d696d4de7ece02888729a58eae14bd64cda8015c9153573efc25d8e5"
     },
     "find-skills": {
       "source": "vercel-labs/skills",
       "sourceType": "github",
       "skillPath": "skills/find-skills/SKILL.md",
-      "computedHash": "b146008599c31057cef1c145774cea5d5afb30e8f43fa802e47a4b461419aaaf"
+      "computedHash": ""
     },
     "genshijin": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin/SKILL.md",
-      "computedHash": "905fc789552518db9405ddbc767aca68794fab0af686af73d73999f39bffda91"
+      "computedHash": "7b73fbd4988d11040680c824643e35da0b8473d494dcd55e9939541e08516d83"
     },
     "genshijin-commit": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-commit/SKILL.md",
-      "computedHash": "db1561cf6b0cad2e60dbe4f089c0ebfa38b35feef8f9cec0e3a4afaadc9271ba"
+      "computedHash": "a1fc764c6385c6ca6acd56cbdab68f65d8c618d0fc1178a76fddcc03bdb71a57"
     },
     "genshijin-compress": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-compress/SKILL.md",
-      "computedHash": "aa43afec4b24c33ff73e63f3825d107ce9be6b34fca40df860f46148fdab6b19"
+      "computedHash": "78cb2f6179fbd2140d24fe354cfa59fb509ec243d24413e1f3588c86f62a1df3"
     },
     "genshijin-crew": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-crew/SKILL.md",
-      "computedHash": "aa3720f57a1a1ddd0a85cd6ad4f762499cd72905389f9064421fd3c633fa9008"
+      "computedHash": "f10ee1280efbf3ea5c9b2b412aafd1ea0e18f4cd77b1c88ae2da880e68a30998"
     },
     "genshijin-help": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-help/SKILL.md",
-      "computedHash": "46efb7fbfc640cf9b867df9924e6046d7ed83795a4fd809180bb43684f81a601"
+      "computedHash": "074c039085f540ba216213895a33dff17c2d9cd5265b35e79062aed6e07df1b3"
     },
     "genshijin-review": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-review/SKILL.md",
-      "computedHash": "f6fa3c56f88f788c1516eee862434b06c8f86c91a925689a78b114a5a8cee2e0"
+      "computedHash": "a309dd7b71093e1bc163d7012f61608ce70cf388aa154cfba605c517745874a1"
     },
     "genshijin-stats": {
       "source": "InterfaceX-co-jp/genshijin",
       "sourceType": "github",
       "skillPath": "skills/genshijin-stats/SKILL.md",
-      "computedHash": "33b9878352ea6a4003376cd44639fe0002e674d2eb12dcdc6ab0c90648fdb41f"
+      "computedHash": "a63878ff8813979d30178d423cac52cf49baf70b744b85da6b3f42e8212b48d4"
     },
     "gh": {
       "source": "cli/cli",
       "sourceType": "github",
       "skillPath": "skills/gh/SKILL.md",
-      "computedHash": "1a427b5ebbee4133e4627d5b5eedb383ac57cc5e868cf209bb13e151959e4d67"
+      "computedHash": "0a2c7140ae457040c54871805e270fffa244dd28c17fcacff3367d6326c8e125"
     },
     "gh-stack": {
       "source": "github/gh-stack",
       "sourceType": "github",
       "skillPath": "skills/gh-stack/SKILL.md",
-      "computedHash": "28d42250d52f33424b807add6fbdec75736e835f98752311db321ab51733fea6"
+      "computedHash": "d0fb86324ac8afa0700d2bf5ac21b788361a7d4e88d76313ecfcb74fc47ac3c5"
     },
     "natural-japanese": {
       "source": "coji/natural-japanese",
       "sourceType": "github",
       "skillPath": "skills/natural-japanese/SKILL.md",
-      "computedHash": "2cbc03e78e7533e2baa502b37b58db5dae91dcdb3fa991e02f57d3c6c6805964"
+      "computedHash": "22d0aa728bedd5d8e07093a620d88d44d1950a6ac2006ff956bc83b986270a19"
     },
     "skill-creator": {
       "source": "anthropics/skills",
       "sourceType": "github",
       "skillPath": "skills/skill-creator/SKILL.md",
-      "computedHash": "5ea13a6d9f0d4bb694405d79acd00cadec0d21bb138c4dd10fcf3c500cb835c2"
+      "computedHash": "2d7f889e6ae93c6c27d699856942c336b5b8644537496987d5571043d059b1dc"
     },
     "svelte-code-writer": {
       "source": "sveltejs/ai-tools",
       "sourceType": "github",
       "skillPath": "plugins/claude/svelte/skills/svelte-code-writer/SKILL.md",
-      "computedHash": "6f78193a79906175595ce8e4ca8d726da350eb99035a9544b6553620df5673a1"
+      "computedHash": "663cabf66d45cbacc551bf682910dcadf21ac2c77da8bf58629aa7952007cead"
     },
     "svelte-core-bestpractices": {
       "source": "sveltejs/ai-tools",
       "sourceType": "github",
       "skillPath": "plugins/claude/svelte/skills/svelte-core-bestpractices/SKILL.md",
-      "computedHash": "98b4ee346ac45e13740c9f3353b604d5c6e844c96cdc8867052fa961cbdb525d"
+      "computedHash": "ac48809146a3307c906b8172df4be0a3df21eccf35582414e9c41b410d3c4db4"
     },
     "tdd": {
       "source": "mattpocock/skills",
       "sourceType": "github",
       "skillPath": "skills/engineering/tdd/SKILL.md",
-      "computedHash": "e753a5da75292bbe59d302d89566bc2c53d0e73944da2f0e944a7578883c07d0"
+      "computedHash": "c0d414480cb33db7b8d833f12aec402714f7a8b21b4e6b1d6598b3e7204bc033"
+    },
+    "yomiyasu": {
+      "source": "nanaism/yomiyasu",
+      "commit": "3979c750b5e1fe9892bd47bb354f0fb51d534ff2",
+      "sourceType": "github",
+      "skillPath": "skills/yomiyasu/SKILL.md",
+      "computedHash": "cbce4c2feb9fe12deea34ed6b9c65c04fc218bff71f4e35b1b6a62a2e80aca1e"
     }
   }
 }
