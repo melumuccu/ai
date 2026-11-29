@@ -13,7 +13,7 @@ Mac Studio の repo 専用 self-hosted runner を、専用ユーザで入れ、l
 
 - [references/overview.md](references/overview.md) — 着手時: 全体像の図と用語を確かめるとき
 - [references/host-isolation.md](references/host-isolation.md) — runner を入れる・移す前: 専用ユーザの決まりと、専用ユーザで使えないもの
-- [references/host-install-verify.md](references/host-install-verify.md) — runner を入れる・移すとき: `scripts/install.sh`・`scripts/verify.sh` の打ち方
+- [references/host-install-verify.md](references/host-install-verify.md) — runner を入れる・移す・専用ユーザの名前を変えるとき: `scripts/install.sh`・`scripts/verify.sh`・`scripts/retire-user.sh` の打ち方
 - [references/label-naming.md](references/label-naming.md) — workflow を書くとき: runner 名・label・並列実行
 - [references/label-workflow-runs-on.md](references/label-workflow-runs-on.md) — `runs-on`・reusable workflow・gitleaks の `on:`
 - [references/label-runner-prerequisites.md](references/label-runner-prerequisites.md) — merge 前の確認と queue 待ちの対処

@@ -54,11 +54,7 @@ env VERIFY_DENY_PATHS=/Volumes/1TB_Immich bash ~/.agents/skills/kf-g-github-acti
 | `OLD_DIR` | `~/projects/_github-selfhosted-actions-runner/<repo>` |
 | `BACKUP_ROOT` | `~/projects/_back` |
 
-既に別の名前で専用ユーザを作った repo は、`SVC_USER` を渡す。例(melumuccu/my-assistants は `_ghrunner`):
-
-```fish
-env SVC_USER=_ghrunner bash ~/.agents/skills/kf-g-github-actions-selfhosted-runner/scripts/verify.sh melumuccu/my-assistants
-```
+専用ユーザは既定の `_ghrunner-<repo>` にそろえる。別の名前で作ってしまったときは、下の「専用ユーザの名前を変える・外す」で既定の名前へ移す。
 
 ## verify.sh が見ること
 
@@ -87,6 +83,37 @@ sudo launchctl bootstrap system /Library/LaunchDaemons/actions.runner.melumuccu-
 ```
 
 ログは `/Users/<SVC_USER>/runner.stdout.log`・`runner.stderr.log` と `<RUNNER_DIR>/_diag/`。
+
+## 専用ユーザの名前を変える・外す
+
+名前は書き換えず、新しいユーザを作って移し、古いユーザを片付ける。macOS のユーザ名を書き換えると、ホームのパス・LaunchDaemon・runner の設定に古い名前が残るため。
+
+```mermaid
+flowchart LR
+  A["install.sh <owner>/<repo><br/>新しいユーザで登録し直す"] --> B["verify.sh <owner>/<repo><br/>全部 ✅"] --> C["retire-user.sh <古いユーザ><br/>ホームを控えへ移して消す"]
+```
+
+| 段 | 何が起きるか |
+| --- | --- |
+| install.sh | 新しいユーザを作り、runner を置き、同じ名前で `--replace` 登録する。LaunchDaemon の plist を新しいユーザで書き直し、古いユーザの runner を止めて新しいほうを起こす |
+| verify.sh | 新しいユーザで動いていることと、古いユーザのホームに届かないことを見る |
+| retire-user.sh | 古いユーザで動く LaunchDaemon・プロセスが無いことを確かめ、ホームを `~/projects/_back/runner-user-<ユーザ>-<日時>` へ移し、ユーザとグループを消す。`y` を打ったときだけ消す |
+
+前提は「入れる」と同じ(job が動いていない時間に打つ)。`_work/_tool` の cache は新しいユーザで取り直すので、次の 1 回目の job は遅い。
+
+例(melumuccu/my-assistants の `_ghrunner` を `_ghrunner-my-assistants` へ):
+
+```fish
+bash ~/.agents/skills/kf-g-github-actions-selfhosted-runner/scripts/install.sh melumuccu/my-assistants
+```
+
+```fish
+bash ~/.agents/skills/kf-g-github-actions-selfhosted-runner/scripts/verify.sh melumuccu/my-assistants
+```
+
+```fish
+bash ~/.agents/skills/kf-g-github-actions-selfhosted-runner/scripts/retire-user.sh _ghrunner
+```
 
 ## 気をつけること
 
