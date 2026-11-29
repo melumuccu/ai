@@ -48,6 +48,8 @@ df -h / | awk 'NR==2 {print "起動ディスクの空き: " $4}'
 
 say "管理者のパスワードを聞きます(sudo)"
 sudo -v
+# 専用ユーザで打つコマンドが、ログインユーザのホーム(届かない)を cwd にして getcwd の警告を出さないようにする
+cd /
 
 # 1. 専用のユーザとグループ。staff には入れない(ログインユーザのホームは staff に読める 750 のため)
 say "1. ユーザ $SVC_USER"
@@ -83,7 +85,8 @@ sudo chmod 700 "$SVC_HOME"
 # 2. 前の runner を止める(LaunchAgent)。登録は 4 の --replace で置き換わる
 say "2. 前の runner を止める"
 if [ -f "$OLD_DIR/.service" ]; then
-  (cd "$OLD_DIR" && ./svc.sh stop || true; ./svc.sh uninstall || true)
+  # uninstall が止めてから外す。先に stop すると uninstall の unload が「Input/output error」になる
+  (cd "$OLD_DIR" && ./svc.sh uninstall || true)
 else
   echo "前の runner の常駐はもうない"
 fi
