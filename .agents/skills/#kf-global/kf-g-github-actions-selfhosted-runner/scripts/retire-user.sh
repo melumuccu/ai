@@ -66,6 +66,8 @@ read -r answer
 
 if [ -n "$helpers" ]; then
   say "3. macOS の下働きを止める"
+  # 下働きは launchd のユーザの領域(user/<UID>)で動き、pkill しても起こし直される。先に領域を畳む
+  sudo launchctl bootout "user/$uid" 2>/dev/null || true
   sudo pkill -u "$uid" || true
   for _ in $(seq 1 10); do pgrep -u "$uid" >/dev/null || break; sleep 1; done
   sudo pkill -9 -u "$uid" 2>/dev/null || true
