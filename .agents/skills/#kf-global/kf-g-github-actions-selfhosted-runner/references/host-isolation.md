@@ -1,6 +1,20 @@
 # runner を専用ユーザで動かす
 
-## なぜ
+## private の repo だけ
+
+self-hosted runner は **private の repo だけ**で使う。public の repo では絶対に使わない。
+
+| | private | public |
+| --- | --- | --- |
+| PR を出せる人 | collaborator だけ | だれでも(fork から) |
+| self-hosted runner | 使う | **使わない**。`ubuntu-latest` |
+
+public の repo に self-hosted runner をつなぐと、だれでも fork から PR を出し、workflow を書き換えて Mac Studio でコードを動かせる。専用ユーザで分けても、ネットワーク・CPU・ディスク・他の外付けディスクには届くので、守りきれない(GitHub の公式ドキュメントも private の repo だけで使うよう勧めている: https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#self-hosted-runner-security)。
+
+- `install.sh` と `verify.sh` は、repo が private でなければ止まる(❌)
+- private の repo を public にするときは、**先に** runner を外し、self-hosted の job を `ubuntu-latest` へ移す
+
+## なぜ専用ユーザか
 
 PR のコードや Dependabot が上げた依存の install スクリプトは、runner を動かすユーザの権限で動く。ログインユーザで動かすと、次に届く(melumuccu/my-assistants の監査 #247 の H2)。
 

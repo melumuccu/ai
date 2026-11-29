@@ -8,7 +8,7 @@
 
 ## GitHub Actions（self-hosted 適用時）
 
-CI runner = Mac Studio self-hosted を **適用** とした場合、`.github/workflows/gitleaks.yml` 等の self-hosted job は `runs-on: [self-hosted, <repo-slug>]` に固定する。`<repo-slug>` は GitHub リポジトリ名と同一。
+CI runner = Mac Studio self-hosted は **private の repo だけ**で使う。public の repo では `ubuntu-latest` にする。self-hosted を **適用** とした場合、`.github/workflows/gitleaks.yml` 等の self-hosted job は `runs-on: [self-hosted, <repo-slug>]` に固定する。`<repo-slug>` は GitHub リポジトリ名と同一。
 
 - 完全 workflow サンプルの正本: [`sample-files/.github/workflows/gitleaks.yml`](sample-files/.github/workflows/gitleaks.yml)
 - `on:` の MUST（`pull_request` を置き、feature branch へのフィルタなし `push` は置かない）: [workflow-runs-on-label.md](../../kf-g-github-actions-selfhosted-runner/references/label-workflow-runs-on.md) の standalone gitleaks workflow の `on:` 節

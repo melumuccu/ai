@@ -55,6 +55,7 @@ runs-on: macOS         # GitHub hosted と混同しやすい
 
 | 用途 | 推奨 runner |
 |------|-------------|
+| **public の repo（すべての job）** | **`ubuntu-latest`。self-hosted は絶対に使わない** |
 | gitleaks / build+deploy / preview（mise+pnpm 重い） | self-hosted + label |
 | curl のみ deploy hook キック | `ubuntu-latest` のままでよい |
 | Docker・Keychain(コード署名)が要る | `ubuntu-latest`、または別に方針を決める([host-isolation.md](host-isolation.md)) |

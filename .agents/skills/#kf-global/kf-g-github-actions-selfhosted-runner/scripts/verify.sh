@@ -2,7 +2,7 @@
 # runner 専用ユーザから、ログインユーザの物と他のリポジトリの runner に届かないことを確かめる。何も変えない。
 # 正本: melumuccu/ai の .agents/skills/#kf-global/kf-g-github-actions-selfhosted-runner/scripts/verify.sh
 #
-# ログインユーザで打つ(sudo を付けない)。
+# ログインユーザで打つ(sudo を付けない)。gh にログインしていること。
 # 使い方: bash verify.sh <owner>/<repo>
 #   install.sh と同じ環境変数(RUNNER_NAME・SVC_USER・SVC_HOME・RUNNER_DIR)で上書きできる。
 #   VERIFY_DENY_PATHS: 専用ユーザから届いてはいけないパスを : 区切りで足す(例 /Volumes/1TB_Immich:/Volumes/1TB_Immich/Vault)。
@@ -27,6 +27,10 @@ denied() { if sudo -u "$SVC_USER" env HOME="$SVC_HOME" "${@:2}" >/dev/null 2>&1;
 
 sudo -v || exit 1
 cd /
+
+echo "== repo"
+visibility=$(gh api "repos/$REPO" --jq .visibility 2>/dev/null || echo 不明)
+if [ "$visibility" = private ]; then ok "$REPO は private"; else ng "$REPO は $visibility(self-hosted runner は private の repo だけ。すぐ runner を止め、ubuntu-latest にする)"; fi
 
 echo "== 専用ユーザ($REPO)"
 id "$SVC_USER" >/dev/null 2>&1 && ok "$SVC_USER がある($(id "$SVC_USER"))" || ng "$SVC_USER が無い"

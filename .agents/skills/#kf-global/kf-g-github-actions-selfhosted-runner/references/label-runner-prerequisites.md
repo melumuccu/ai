@@ -2,6 +2,7 @@
 
 ## 順序（必須）
 
+1. repo が private であることを確かめる（`gh api repos/<owner>/<repo> --jq .private` が `true`）。public なら self-hosted を使わない
 1. host 側で runner を登録し、label を設定する
 2. Settings → Actions → Runners で `<runner-name>` が Online であることを確認する
 3. その後に workflow を merge する

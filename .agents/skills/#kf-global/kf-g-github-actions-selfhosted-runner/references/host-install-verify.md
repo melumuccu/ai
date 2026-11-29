@@ -5,6 +5,7 @@
 ## 前提
 
 1. Mac のログインユーザ(管理者)で打つ。`sudo` は付けない。中で管理者のパスワードを聞かれる
+1. repo が private である(public なら install.sh が止まる。[host-isolation.md](host-isolation.md) の「private の repo だけ」)
 1. `gh` にログインしている(`gh auth status`)。repo の admin 権限がある
 1. この skill が global install されている(`~/.agents/skills/kf-g-github-actions-selfhosted-runner/`)
 1. その repo の Actions 画面で、job が動いていない
@@ -63,6 +64,7 @@ env SVC_USER=_ghrunner bash ~/.agents/skills/kf-g-github-actions-selfhosted-runn
 
 | 区分 | 中身 |
 | --- | --- |
+| repo | private である |
 | 専用ユーザ | ある、`staff`・`admin` に入っていない |
 | runner | LaunchDaemon が読み込まれている、`Runner.Listener` が専用ユーザの UID で動いている、前の LaunchAgent と plist が無い |
 | 届かない | ログインユーザのホーム・`~/projects`・Keychain・`~/.ssh`・Docker、`VERIFY_DENY_PATHS` |

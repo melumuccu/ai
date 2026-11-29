@@ -1,11 +1,13 @@
 ---
 name: kf-g-github-actions-selfhosted-runner
-description: Use when setting up, migrating, or authoring GitHub Actions workflows for repository-specific self-hosted runners on the Mac Studio. Covers running each runner as its own dedicated macOS user via LaunchDaemon with install and verify scripts, runner name and runs-on label conventions, and RUNNER_TOOL_CACHE with mise and pnpm caching.
+description: Use when setting up, migrating, or authoring GitHub Actions workflows for repository-specific self-hosted runners on the Mac Studio. Covers running each runner as its own dedicated macOS user via LaunchDaemon with install and verify scripts, runner name and runs-on label conventions, and RUNNER_TOOL_CACHE with mise and pnpm caching. Self-hosted runners are for private repositories only; never use them for public repositories.
 ---
 
 # GitHub Actions self-hosted runner(Mac Studio)
 
 Mac Studio の repo 専用 self-hosted runner を、専用ユーザで入れ、label で呼び、cache で速くするための決まり。SKILL.md は目次で、詳細は references を読む。
+
+**self-hosted runner は private の repo だけで使う。public の repo では絶対に使わず、`ubuntu-latest` にする**(理由は [host-isolation.md](references/host-isolation.md) の「private の repo だけ」)。
 
 ## 参照ファイル
 
@@ -24,13 +26,15 @@ Mac Studio の repo 専用 self-hosted runner を、専用ユーザで入れ、l
 
 ## 読み進め方
 
-1. 必ず [overview.md](references/overview.md) で、どの領域(host・label・cache)の作業かを決める
+1. 必ず最初に repo が private かを確かめる(`gh api repos/<owner>/<repo> --jq .private` が `true`)。`false` なら self-hosted を使わず、`ubuntu-latest` にして終える
+1. [overview.md](references/overview.md) で、どの領域(host・label・cache)の作業かを決める
 1. runner を入れる・移すときは、[host-isolation.md](references/host-isolation.md) で workflow を読んでから [host-install-verify.md](references/host-install-verify.md) の手順を出す
 1. workflow を書くときは、[label-naming.md](references/label-naming.md) と [cache-overview.md](references/cache-overview.md) を開く
 1. 下の「最終チェック」で完了を判定する
 
 ## 最終チェック
 
+1. repo が private で、self-hosted の job を持つ repo に public のものが無い
 1. runner が `_ghrunner-<repo-slug>` の LaunchDaemon で動き、`verify.sh` が全部 ✅
 1. self-hosted のすべての job が `runs-on: [self-hosted, <repo-slug>]`
 1. host の runner 登録が workflow の merge より先

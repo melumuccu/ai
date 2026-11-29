@@ -38,6 +38,9 @@ say() { printf '\n== %s\n' "$*"; }
 [ "${#SVC_USER}" -le 31 ] || die "ユーザ名が長すぎます(31 文字まで): $SVC_USER"
 command -v gh >/dev/null || die "gh がありません"
 gh auth status >/dev/null 2>&1 || die "gh にログインしていません(gh auth login)"
+# public の repo には self-hosted runner を絶対につながない(だれでも fork から PR を出し、この Mac でコードを動かせるため)
+visibility=$(gh api "repos/$REPO" --jq .visibility) || die "$REPO の公開範囲を読めません"
+[ "$visibility" = private ] || die "$REPO は $visibility です。self-hosted runner は private の repo だけで使います(ubuntu-latest にしてください)"
 
 say "対象: $REPO → runner $RUNNER_NAME を $SVC_USER($RUNNER_DIR)へ"
 # runner ごとにキャッシュ(mise・pnpm)が増えるので、起動ディスクの空きを先に見せる
