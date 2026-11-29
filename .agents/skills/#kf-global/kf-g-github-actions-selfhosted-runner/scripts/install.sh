@@ -11,7 +11,8 @@
 #
 # 使い方: bash install.sh <owner>/<repo>
 #   例: bash install.sh melumuccu/hacksaw-shop
-#   環境変数で上書きできる: RUNNER_NAME・RUNNER_LABELS・SVC_USER・SVC_HOME・RUNNER_DIR・OLD_DIR・BACKUP_ROOT
+#   環境変数で上書きできる: RUNNER_NAME・RUNNER_LABELS・OLD_DIR・BACKUP_ROOT
+#   専用ユーザ(_ghrunner-<repo>)とその置き場は上書きできない。名前のずれを作らないため
 set -euo pipefail
 
 die() { printf '\n❌ %s\n' "$*" >&2; exit 1; }
@@ -21,9 +22,9 @@ printf '%s' "$REPO" | grep -qE '^[A-Za-z0-9_.-]+/[a-z0-9][a-z0-9-]*$' || die "<o
 NAME=${REPO#*/}
 : "${RUNNER_NAME:=macstudio-$NAME}"
 : "${RUNNER_LABELS:=self-hosted,macOS,ARM64,$NAME}"
-: "${SVC_USER:=_ghrunner-$NAME}"
-: "${SVC_HOME:=/Users/$SVC_USER}"
-: "${RUNNER_DIR:=$SVC_HOME/$NAME}"
+SVC_USER=_ghrunner-$NAME
+SVC_HOME=/Users/$SVC_USER
+RUNNER_DIR=$SVC_HOME/$NAME
 : "${OLD_DIR:=$HOME/projects/_github-selfhosted-actions-runner/$NAME}"
 : "${BACKUP_ROOT:=$HOME/projects/_back}"
 RUNNER_VERSION=2.338.2
