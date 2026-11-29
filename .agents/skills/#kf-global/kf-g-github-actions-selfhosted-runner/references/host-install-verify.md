@@ -48,13 +48,18 @@ env VERIFY_DENY_PATHS=/Volumes/1TB_Immich bash ~/.agents/skills/kf-g-github-acti
 | --- | --- |
 | `RUNNER_NAME` | `macstudio-<repo>` |
 | `RUNNER_LABELS` | `self-hosted,macOS,ARM64,<repo>` |
-| `SVC_USER` | `_ghrunner-<repo>`(31 文字まで) |
-| `SVC_HOME` | `/Users/<SVC_USER>` |
-| `RUNNER_DIR` | `<SVC_HOME>/<repo>` |
 | `OLD_DIR` | `~/projects/_github-selfhosted-actions-runner/<repo>` |
 | `BACKUP_ROOT` | `~/projects/_back` |
 
-専用ユーザは既定の `_ghrunner-<repo>` にそろえる。別の名前で作ってしまったときは、下の「専用ユーザの名前を変える・外す」で既定の名前へ移す。
+専用ユーザとその置き場は上書きできない(名前のずれを作らないため)。
+
+| 項目 | 値 |
+| --- | --- |
+| 専用ユーザ | `_ghrunner-<repo>`(31 文字まで) |
+| ホーム | `/Users/_ghrunner-<repo>` |
+| runner の置き場 | `/Users/_ghrunner-<repo>/<repo>` |
+
+別の名前で作ってしまったときは、verify.sh が ❌ で止まる。下の「専用ユーザの名前を変える・外す」で既定の名前へ移す。
 
 ## verify.sh が見ること
 
@@ -82,7 +87,7 @@ sudo launchctl bootout system/actions.runner.melumuccu-hacksaw-shop.macstudio-ha
 sudo launchctl bootstrap system /Library/LaunchDaemons/actions.runner.melumuccu-hacksaw-shop.macstudio-hacksaw-shop.plist
 ```
 
-ログは `/Users/<SVC_USER>/runner.stdout.log`・`runner.stderr.log` と `<RUNNER_DIR>/_diag/`。
+ログは `/Users/_ghrunner-<repo>/runner.stdout.log`・`runner.stderr.log` と `/Users/_ghrunner-<repo>/<repo>/_diag/`。
 
 ## 専用ユーザの名前を変える・外す
 
