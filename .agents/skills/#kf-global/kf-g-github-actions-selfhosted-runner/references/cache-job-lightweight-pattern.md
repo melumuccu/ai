@@ -45,6 +45,32 @@ cleanup:
 
 初回 CLI cold install は数秒。その後は `all tools are installed` で ~1s。
 
+## checkout しない cleanup 系
+
+例: `pull_request_target` で head のコードを動かさず、`npx` で固定版の CLI を呼ぶ削除 job。リポジトリの `mise.toml` を読めないので、mise-action の `mise_toml` で node だけ入れる。後の step が空のディレクトリへ `cd` する場合は、mise の shims(cwd の config を探す)ではなく node の実体を PATH に足す。
+
+```yaml
+steps:
+  - name: Configure cache directories
+    run: |
+      echo "MISE_DATA_DIR=$RUNNER_TOOL_CACHE/mise" >> "$GITHUB_ENV"
+      mkdir -p "$RUNNER_TOOL_CACHE/mise"
+  - uses: jdx/mise-action@v4
+    with:
+      cache: false
+      mise_toml: |
+        [tools]
+        node = "lts"
+  - name: Add node to PATH
+    run: echo "$(mise where node)/bin" >> "$GITHUB_PATH"
+  - name: Delete
+    run: |
+      cd "$RUNNER_TEMP/empty"
+      npx --yes <cli>@<version> delete ...
+```
+
+専用ユーザの PATH は `/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` だけなので、この step が無いと `npx` が見つからない。参照実装: [hacksaw-shop-v2 PR #55](https://github.com/melumuccu/hacksaw-shop-v2/pull/55)。
+
 ## CLI 直呼び
 
 build + deploy 系: `node_modules/.bin` 経由。

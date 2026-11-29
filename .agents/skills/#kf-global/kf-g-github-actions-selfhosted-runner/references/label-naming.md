@@ -1,12 +1,6 @@
----
-name: kf-g-github-actions-self-hosted-runner-label
-description: Use when authoring or bootstrapping GitHub Actions workflows that run on Mac Studio self-hosted runners with a repository-specific label. Covers runs-on label convention, runner-name pairing, bootstrap workflow integration, and prerequisites before merge.
----
+# runner の命名と label
 
-# GitHub Actions self-hosted runner label 規約
-
-この SKILL.md は入口として扱い、詳細は `references` 配下の該当ファイルを読む。
-runner バイナリ install / launchd / token 取得は host 運用 README が正本。cache / mise 最適化は sibling skill `kf-g-github-actions-self-hosted-ci-cache` が担当する。
+runner 名・label・workflow の `runs-on` をそろえる決まり。runner の install・常駐は [host-install-verify.md](host-install-verify.md)、cache は [cache-overview.md](cache-overview.md) が担当する。
 
 ## 使う場面
 
@@ -19,7 +13,7 @@ runner バイナリ install / launchd / token 取得は host 運用 README が�
 
 - Mac Studio（Apple Silicon / arm64）上の **repo 専用** self-hosted runner
 - 1 repo = 1 runner プロセス。`<repo-slug>` label で workflow から runner を指定する
-- host 運用手順: `~/projects/_github-selfhosted-actions-runner/README.md`
+- runner は repo 専用の macOS ユーザで動かす([host-isolation.md](host-isolation.md))
 
 ## 命名規約（要約）
 
@@ -29,13 +23,14 @@ runner バイナリ install / launchd / token 取得は host 運用 README が�
 | `<label>` | `<repo-slug>` と同一 | `gitdoc-v2` |
 | `<runner-name>` | `macstudio-<repo-slug>` | `macstudio-gitdoc-v2` |
 | config.sh labels | `self-hosted,macOS,ARM64,<repo-slug>` | — |
+| 専用ユーザ | `_ghrunner-<repo-slug>`(31 文字まで) | `_ghrunner-gitdoc-v2` |
 | workflow `runs-on` | `[self-hosted, <repo-slug>]` | 必須 |
 
 ## 読み進め方
 
-1. `runs-on` 記述と reusable workflow → [workflow-runs-on-label.md](references/workflow-runs-on-label.md)
-2. merge 前確認と troubleshooting → [runner-prerequisites.md](references/runner-prerequisites.md)
-3. cache bootstrap / mise 分割 → `kf-g-github-actions-self-hosted-ci-cache`
+1. `runs-on` 記述と reusable workflow → [label-workflow-runs-on.md](label-workflow-runs-on.md)
+2. merge 前確認と troubleshooting → [label-runner-prerequisites.md](label-runner-prerequisites.md)
+3. cache bootstrap / mise 分割 → [cache-overview.md](cache-overview.md)
 
 ## 共通チェック
 

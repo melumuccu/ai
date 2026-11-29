@@ -1,13 +1,7 @@
----
-name: kf-g-github-actions-self-hosted-ci-cache
-description: Use when optimizing GitHub Actions workflows on self-hosted runners with mise and pnpm. Covers RUNNER_TOOL_CACHE persistence, mise CI config split, and patterns to avoid (GHA cache, PNPM_STORE_DIR). Apply before editing build-and-deploy CI workflows.
----
+# self-hosted CI の cache
 
-# GitHub Actions self-hosted CI cache 規約
-
-この SKILL.md は入口として扱い、詳細は `references` 配下の該当ファイルを読む。
 一般的な GitHub Actions 最適化手順は重複して書かない。
-この skill は、self-hosted runner + mise + pnpm で **実行時間を短くする** ための検証済み判断だけを補完する。
+ここでは、self-hosted runner + mise + pnpm で **実行時間を短くする** ための検証済み判断だけを補完する。
 
 ## 使う場面
 
@@ -22,7 +16,8 @@ description: Use when optimizing GitHub Actions workflows on self-hosted runners
 - **Apple Silicon Mac** self-hosted runner（darwin/arm64）を想定（他アーキでも bootstrap 方針は同じ）
 - `mise` + `pnpm` + `node`
 - runner は常時起動推奨（queue 待ち回避）
-- workflow は `runs-on: [self-hosted, <repo-slug>]` を前提とする（label 詳細は sibling skill [`kf-g-github-actions-self-hosted-runner-label`](../kf-g-github-actions-self-hosted-runner-label/SKILL.md) 参照）。本 skill は cache / mise / pnpm に専念し、runner 登録手順は書かない
+- runner は専用ユーザで動き、PATH に Koki の mise の node などは無い。checkout しない job でも node 等は mise-action で入れる([cache-job-lightweight-pattern.md](cache-job-lightweight-pattern.md))
+- workflow は `runs-on: [self-hosted, <repo-slug>]` を前提とする(label は [label-naming.md](label-naming.md))。runner の登録手順は [host-install-verify.md](host-install-verify.md)
 
 ## 採用パターン要約
 
@@ -55,19 +50,19 @@ warm run 基準: `mise-action` ~1s（ログ `all tools are installed`）、`pnpm
 
 ## 読み進め方
 
-1. bootstrap と env 変数 → [bootstrap-runner-tool-cache.md](references/bootstrap-runner-tool-cache.md)
-2. mise config 分割 → [mise-ci-config-split.md](references/mise-ci-config-split.md)
-3. やってはいけないこと → [anti-patterns.md](references/anti-patterns.md)
-4. job 軽量化 → [job-lightweight-pattern.md](references/job-lightweight-pattern.md)
-5. 計測と次手 → [measurement-and-verification.md](references/measurement-and-verification.md)
+1. bootstrap と env 変数 → [cache-bootstrap-runner-tool-cache.md](cache-bootstrap-runner-tool-cache.md)
+2. mise config 分割 → [cache-mise-ci-config-split.md](cache-mise-ci-config-split.md)
+3. やってはいけないこと → [cache-anti-patterns.md](cache-anti-patterns.md)
+4. job 軽量化 → [cache-job-lightweight-pattern.md](cache-job-lightweight-pattern.md)
+5. 計測と次手 → [cache-measurement-and-verification.md](cache-measurement-and-verification.md)
 
 ## 参照ファイル
 
-- [bootstrap-runner-tool-cache.md](references/bootstrap-runner-tool-cache.md): `RUNNER_TOOL_CACHE` bootstrap と mise-action 設定
-- [mise-ci-config-split.md](references/mise-ci-config-split.md): workflow 別 `mise.*.toml` の分離
-- [anti-patterns.md](references/anti-patterns.md): GHA cache、`PNPM_STORE_DIR`、aqua pnpm 等
-- [job-lightweight-pattern.md](references/job-lightweight-pattern.md): cleanup 軽量化、CLI 直呼び
-- [measurement-and-verification.md](references/measurement-and-verification.md): deploy スキップ計測、warm run 2 回比較
+- [cache-bootstrap-runner-tool-cache.md](cache-bootstrap-runner-tool-cache.md): `RUNNER_TOOL_CACHE` bootstrap と mise-action 設定
+- [cache-mise-ci-config-split.md](cache-mise-ci-config-split.md): workflow 別 `mise.*.toml` の分離
+- [cache-anti-patterns.md](cache-anti-patterns.md): GHA cache、`PNPM_STORE_DIR`、aqua pnpm 等
+- [cache-job-lightweight-pattern.md](cache-job-lightweight-pattern.md): cleanup 軽量化、CLI 直呼び
+- [cache-measurement-and-verification.md](cache-measurement-and-verification.md): deploy スキップ計測、warm run 2 回比較
 
 ## 共通チェック
 
@@ -78,4 +73,4 @@ warm run 基準: `mise-action` ~1s（ログ `all tools are installed`）、`pnpm
 - `actions/cache@v4` を pnpm/mise に足していないか
 - CI 用 mise config に dev 専用 tool（hooks 等）が入っていないか
 - cleanup job が build + full `pnpm install` 不要なのにやっていないか
-- `runs-on` に repo-slug label が含まれるか（[`kf-g-github-actions-self-hosted-runner-label`](../kf-g-github-actions-self-hosted-runner-label/SKILL.md) 参照）
+- `runs-on` に repo-slug label が含まれるか([label-naming.md](label-naming.md))

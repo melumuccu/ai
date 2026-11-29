@@ -16,9 +16,10 @@
 - pre-push 全テストを **適用** とした場合、`mise run test` が PJ 内の全テストを実行し、`pre-commit run test-pre-push --hook-stage pre-push` で動作確認したか。
 - GitHub Action に `GITHUB_TOKEN` を渡し、`GITLEAKS_LICENSE` を不要な既定値として扱っているか。
 - self-hosted runner CI を **適用** とした場合
+  - repo が private か（`gh api repos/<owner>/<repo> --jq .private` が `true`）。public なら self-hosted を使わず `ubuntu-latest` にする。
   - `.github/workflows/*.yml` の self-hosted job が `runs-on: [self-hosted, <repo-slug>]` になっているか。
   - host 側 runner に同名 label があるか（Settings → Actions → Runners）。
-  - `kf-g-github-actions-self-hosted-ci-cache` の bootstrap step があるか。
+  - `kf-g-github-actions-selfhosted-runner` の bootstrap step があるか。
 - frontend なら package manager が pnpm に固定されているか。
 - `pnpm-workspace.yaml` に `minimumReleaseAge: 10080` を入れたか。
 - Vite+ のコマンド群に寄せた構成になっているか。

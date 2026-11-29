@@ -2,6 +2,7 @@
 
 ## 順序（必須）
 
+1. repo が private であることを確かめる（`gh api repos/<owner>/<repo> --jq .private` が `true`）。public なら self-hosted を使わない
 1. host 側で runner を登録し、label を設定する
 2. Settings → Actions → Runners で `<runner-name>` が Online であることを確認する
 3. その後に workflow を merge する
@@ -10,12 +11,10 @@
 
 ## host 運用手順
 
-runner バイナリ取得、GitHub 登録、`.env` cache 分離、launchd 常駐、remove token 取得は host README が正本。
+runner の専用ユーザ作成、GitHub 登録、LaunchDaemon 常駐は本 skill の `scripts/install.sh` が正本。手順は [host-install-verify.md](host-install-verify.md)。
 
-- パス: `~/projects/_github-selfhosted-actions-runner/README.md`
-- 新 repo 追加手順: README「self-host runner 追加手順 (新 repo)」
-- workflow 更新: README「5. リポジトリ workflow を更新」
-- workflow 詳細規約: [`kf-g-github-actions-self-hosted-runner-label`](https://github.com/melumuccu/ai/tree/main/.agents/skills/kf-g-github-actions-self-hosted-runner-label)（`melumuccu/ai` リポジトリ）
+- 新 repo 追加: `install.sh <owner>/<repo>` → `verify.sh <owner>/<repo>` が全部 ✅
+- workflow 更新: [label-workflow-runs-on.md](label-workflow-runs-on.md)
 
 ## label 一致の確認
 
@@ -32,13 +31,13 @@ runner バイナリ取得、GitHub 登録、`.env` cache 分離、launchd 常駐
 **原因候補**:
 
 1. workflow の `<repo-slug>` label が runner の `--labels` と不一致
-2. runner プロセスが停止（`launchctl list | grep actions.runner`）
+2. runner プロセスが停止（`sudo launchctl print system/actions.runner.<owner>-<repo>.macstudio-<repo>`）
 3. 別 repo の runner に job が流れる設定になっていない（label なし `runs-on: self-hosted` は避ける）
 
 **対処**:
 
 1. Settings → Actions → Runners で label 一覧を確認
-2. 不一致なら host README「再設定・削除するとき」に従い `./config.sh remove` → 再登録
+2. 不一致なら `install.sh <owner>/<repo>` を打ち直す(`RUNNER_LABELS` を確認。登録済みなら専用ユーザで `./config.sh remove` してから)
 3. workflow の `runs-on` を `[self-hosted, <repo-slug>]` に修正
 
 ## 動作確認

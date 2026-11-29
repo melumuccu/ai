@@ -43,6 +43,7 @@ description: Use this skill when starting a new project and defining baseline re
 | --------------- | --------------------------------------------------------- |
 | PJ 名 / 目的    | 社内ダッシュボード、CLI ツール、API サーバ                |
 | リポジトリ種別  | 新規 / 既存空リポジトリ / monorepo 追加                   |
+| 公開範囲        | private / public                                          |
 | 提供形態        | Web UI / API のみ / CLI / ライブラリ / 複合               |
 | 主要言語・FW    | TypeScript, Go, Python など                               |
 | frontend の有無 | ブラウザ向け UI を提供するか                                |
@@ -61,6 +62,7 @@ description: Use this skill when starting a new project and defining baseline re
 - **frontend FW**: frontend ありと仮定できる場合のみ推定。それ以外は**要確認**
 - **CI**: 未記載なら **GitHub Actions** を想定
 - **CI runner**: 未記載なら **`ubuntu-latest`** を想定
+- **公開範囲**: 未記載なら**要確認**。public または未確定の PJ では、Mac Studio self-hosted runner を**絶対に使わない**（CI runner は `ubuntu-latest` に固定）
 - **mise 中心運用・gitleaks・pre-commit / pre-push**: 原則**適用**推奨（frontend なし PJ でも backend 向けに調整）
 - **pnpm / Vite+ / kiso.css 等 frontend 向けルール**: frontend ありと確定するまで**要確認**または不適用
 
@@ -127,7 +129,7 @@ AskQuestion は、**プランニング資料を提示したあと**かつ **資�
 | user settings 確認     | devcontainer 適用時         | [devcontainer-mise.md](references/devcontainer-mise.md)     | `dev.containers.*`, `dotfiles.*` を確認し重複設定を避ける            |
 | サンプルファイル起点   | 汎用                        | [devcontainer-mise.md](references/devcontainer-mise.md)     | `references/sample-files/` を初期ファイルの起点にする                |
 | gitleaks               | 汎用                        | [gitleaks-pre-commit.md](references/gitleaks-pre-commit.md) | secret scan を GitHub Action と pre-commit の両方で導入              |
-| self-hosted runner CI  | CI = Mac Studio self-hosted を **適用** | [kf-g-github-actions-self-hosted-runner-label](../kf-g-github-actions-self-hosted-runner-label/SKILL.md) | workflow の `runs-on` を `[self-hosted, <repo-slug>]` に固定。host runner 未登録時は merge 不可 |
+| self-hosted runner CI  | CI = Mac Studio self-hosted を **適用**、かつ repo が **private** | [kf-g-github-actions-selfhosted-runner](../kf-g-github-actions-selfhosted-runner/SKILL.md) | workflow の `runs-on` を `[self-hosted, <repo-slug>]` に固定。host runner 未登録時は merge 不可 |
 | pre-commit / pre-push  | 汎用                        | [gitleaks-pre-commit.md](references/gitleaks-pre-commit.md) | `pre-commit`, `gitleaks` を mise 管理。local hook を有効化           |
 | pre-push 全テスト       | コード編集あり              | [pre-push-test.md](references/pre-push-test.md)             | push 前に `mise run test` で全テスト実行。1 件でも失敗したら push 拒否 |
 | pnpm 固定              | frontend あり               | [frontend-pnpm.md](references/frontend-pnpm.md)             | package manager を pnpm に固定                                       |
@@ -153,7 +155,7 @@ AskQuestion は、**プランニング資料を提示したあと**かつ **資�
 | frontend + Svelte 採用      | frontend があり、Svelte / SvelteKit を採用する                          |
 | コード編集あり              | ソースコードをリポジトリで管理・編集する                                |
 | コード編集あり + ツール対応 | 編集後 lint/fmt hooks を適用し、かつ Cursor 等が Tab 補完後 hook を提供 |
-| CI = Mac Studio self-hosted 適用時 | フェーズ 1 で CI runner = Mac Studio self-hosted を選んだ場合のみ **self-hosted runner CI** ルールを適用 |
+| CI = Mac Studio self-hosted 適用時 | フェーズ 1 で CI runner = Mac Studio self-hosted を選び、かつ repo が **private** と確定した場合のみ **self-hosted runner CI** ルールを適用。public の repo では適用しない（誰でも fork から PR を出し、Mac Studio でコードを動かせるため） |
 
 frontend なし PJ では pnpm / Vite+ / kiso.css / Oxlint・Oxfmt 等 frontend 向けルールは**不適用**。lint / format コマンド・編集後 hooks は backend 言語に合わせて選定して適用する。
 
