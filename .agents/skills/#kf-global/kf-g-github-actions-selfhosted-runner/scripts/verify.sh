@@ -4,7 +4,8 @@
 #
 # ログインユーザで打つ(sudo を付けない)。gh にログインしていること。
 # 使い方: bash verify.sh <owner>/<repo>
-#   install.sh と同じ環境変数(RUNNER_NAME・SVC_USER・SVC_HOME・RUNNER_DIR)で上書きできる。
+#   専用ユーザはいつも既定の _ghrunner-<repo> を見る(上書きできない)。名前が違えば ❌ になる。
+#   RUNNER_NAME だけは install.sh と同じく環境変数で上書きできる。
 #   VERIFY_DENY_PATHS: 専用ユーザから届いてはいけないパスを : 区切りで足す(例 /Volumes/1TB_Immich:/Volumes/1TB_Immich/Vault)。
 #     ログインユーザからは読めることも確かめる。
 set -uo pipefail
@@ -13,9 +14,9 @@ set -uo pipefail
 REPO=$1
 NAME=${REPO#*/}
 : "${RUNNER_NAME:=macstudio-$NAME}"
-: "${SVC_USER:=_ghrunner-$NAME}"
-: "${SVC_HOME:=/Users/$SVC_USER}"
-: "${RUNNER_DIR:=$SVC_HOME/$NAME}"
+SVC_USER=_ghrunner-$NAME
+SVC_HOME=/Users/$SVC_USER
+RUNNER_DIR=$SVC_HOME/$NAME
 : "${VERIFY_DENY_PATHS:=}"
 LABEL=actions.runner.${REPO%%/*}-${REPO#*/}.$RUNNER_NAME
 LOGIN_HOME=$HOME
@@ -33,8 +34,14 @@ visibility=$(gh api "repos/$REPO" --jq .visibility 2>/dev/null || echo 不明)
 if [ "$visibility" = private ]; then ok "$REPO は private"; else ng "$REPO は $visibility(self-hosted runner は private の repo だけ。すぐ runner を止め、ubuntu-latest にする)"; fi
 
 echo "== 専用ユーザ($REPO)"
-id "$SVC_USER" >/dev/null 2>&1 && ok "$SVC_USER がある($(id "$SVC_USER"))" || ng "$SVC_USER が無い"
-if id -Gn "$SVC_USER" 2>/dev/null | tr ' ' '\n' | grep -qx -e staff -e admin; then ng "$SVC_USER が staff か admin に入っている"; else ok "$SVC_USER は staff にも admin にも入っていない"; fi
+# 専用ユーザが無いと、下の「届かない」確認は sudo -u が失敗するだけで、中身を見ずに ✅ になる。ここで止める
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  ng "$SVC_USER が無い"
+  printf '\n%s\n' "専用ユーザは $SVC_USER の名前にそろえます。別の名前で作ってあるなら、install.sh $REPO で入れ直し、retire-user.sh <古いユーザ> で片付けてください(references/host-install-verify.md「専用ユーザの名前を変える・外す」)。ここで止めます"
+  exit 1
+fi
+ok "$SVC_USER がある($(id "$SVC_USER"))"
+if id -Gn "$SVC_USER" | tr ' ' '\n' | grep -qx -e staff -e admin; then ng "$SVC_USER が staff か admin に入っている"; else ok "$SVC_USER は staff にも admin にも入っていない"; fi
 
 echo "== runner"
 sudo launchctl print "system/$LABEL" >/dev/null 2>&1 && ok "LaunchDaemon $LABEL が読み込まれている" || ng "LaunchDaemon $LABEL が無い"
