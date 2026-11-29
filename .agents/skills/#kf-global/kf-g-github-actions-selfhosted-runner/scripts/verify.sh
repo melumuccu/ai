@@ -33,8 +33,14 @@ visibility=$(gh api "repos/$REPO" --jq .visibility 2>/dev/null || echo 不明)
 if [ "$visibility" = private ]; then ok "$REPO は private"; else ng "$REPO は $visibility(self-hosted runner は private の repo だけ。すぐ runner を止め、ubuntu-latest にする)"; fi
 
 echo "== 専用ユーザ($REPO)"
-id "$SVC_USER" >/dev/null 2>&1 && ok "$SVC_USER がある($(id "$SVC_USER"))" || ng "$SVC_USER が無い"
-if id -Gn "$SVC_USER" 2>/dev/null | tr ' ' '\n' | grep -qx -e staff -e admin; then ng "$SVC_USER が staff か admin に入っている"; else ok "$SVC_USER は staff にも admin にも入っていない"; fi
+# 専用ユーザが無いと、下の「届かない」確認は sudo -u が失敗するだけで、中身を見ずに ✅ になる。ここで止める
+if ! id "$SVC_USER" >/dev/null 2>&1; then
+  ng "$SVC_USER が無い"
+  printf '\n%s\n' "専用ユーザの名前が違うなら SVC_USER で渡してください(例: env SVC_USER=_ghrunner bash verify.sh $REPO)。ここで止めます"
+  exit 1
+fi
+ok "$SVC_USER がある($(id "$SVC_USER"))"
+if id -Gn "$SVC_USER" | tr ' ' '\n' | grep -qx -e staff -e admin; then ng "$SVC_USER が staff か admin に入っている"; else ok "$SVC_USER は staff にも admin にも入っていない"; fi
 
 echo "== runner"
 sudo launchctl print "system/$LABEL" >/dev/null 2>&1 && ok "LaunchDaemon $LABEL が読み込まれている" || ng "LaunchDaemon $LABEL が無い"
