@@ -57,10 +57,11 @@ runs-on: macOS         # GitHub hosted と混同しやすい
 |------|-------------|
 | gitleaks / build+deploy / preview（mise+pnpm 重い） | self-hosted + label |
 | curl のみ deploy hook キック | `ubuntu-latest` のままでよい |
+| Docker・Keychain(コード署名)が要る | `ubuntu-latest`、または別に方針を決める([host-isolation.md](host-isolation.md)) |
 | secrets 不要の軽量 check | 要判断 |
 
 ## cache bootstrap との組み合わせ
 
-`runs-on` / label は本 skill の担当。step 構成（`RUNNER_TOOL_CACHE` bootstrap、`mise-action` 等）は sibling skill [`kf-g-github-actions-self-hosted-ci-cache`](../../kf-g-github-actions-self-hosted-ci-cache/SKILL.md) を参照する。
+step 構成（`RUNNER_TOOL_CACHE` bootstrap、`mise-action` 等）は [cache-overview.md](cache-overview.md) を参照する。
 
 gitleaks の step 構成の正本も [`sample-files/.github/workflows/gitleaks.yml`](../../kf-g-project-bootstrap-new-project-rules/references/sample-files/.github/workflows/gitleaks.yml) とする。

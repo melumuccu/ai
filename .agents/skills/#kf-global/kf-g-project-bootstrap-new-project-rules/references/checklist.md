@@ -18,7 +18,7 @@
 - self-hosted runner CI を **適用** とした場合
   - `.github/workflows/*.yml` の self-hosted job が `runs-on: [self-hosted, <repo-slug>]` になっているか。
   - host 側 runner に同名 label があるか（Settings → Actions → Runners）。
-  - `kf-g-github-actions-self-hosted-ci-cache` の bootstrap step があるか。
+  - `kf-g-github-actions-selfhosted-runner` の bootstrap step があるか。
 - frontend なら package manager が pnpm に固定されているか。
 - `pnpm-workspace.yaml` に `minimumReleaseAge: 10080` を入れたか。
 - Vite+ のコマンド群に寄せた構成になっているか。

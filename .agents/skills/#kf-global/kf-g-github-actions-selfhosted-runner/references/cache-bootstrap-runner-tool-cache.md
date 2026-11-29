@@ -53,14 +53,9 @@ cleanup job で pnpm 不要なら `PNPM_CONFIG_STORE_DIR` と pnpm-store の `mk
 
 ref: https://pnpm.io/configuring
 
-## runner `.env` 保険（任意）
+## runner `.env` には書かない
 
-workflow bootstrap で足りることが多い。runner 再構築時の保険として host `.env` に固定してもよい。
-
-```sh
-MISE_DATA_DIR=/Users/<user>/.cache/<repo>/mise
-PNPM_CONFIG_STORE_DIR=/Users/<user>/.cache/<repo>/pnpm-store
-```
+runner は専用ユーザで動く([host-isolation.md](host-isolation.md))。`MISE_DATA_DIR`・`PNPM_CONFIG_STORE_DIR` を Koki のホームの `~/.cache/<repo>/` に向ける `.env` は、専用ユーザから届かないので使わない。`install.sh` は `.env` を `LANG` と `HOME` だけにする。workflow の bootstrap step で `RUNNER_TOOL_CACHE` の下を指定する。
 
 ## 成功のログ指標
 
