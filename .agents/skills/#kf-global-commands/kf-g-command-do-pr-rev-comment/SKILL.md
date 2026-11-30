@@ -25,7 +25,7 @@ PR の未解決 review thread を、1 commit = 1 logical change の単位で対�
 
 ## 最終チェック
 
-1. Bot write gateと `kf-g-github-operations-bot-workflow` への委譲導線を満たします。
+1. GitHub書き込み前にbot preflightが成功しています。
 1. PR内の対象ファイルを漏れなく確認し、PR外の変更はユーザー確認まで保留します。
 1. 各commitが1つのlogical changeで、push後に各threadへ個別replyします。
 1. resolveはユーザーが行うものとして、未resolve threadと対応表を報告します。

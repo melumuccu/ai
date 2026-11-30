@@ -33,7 +33,6 @@ flowchart TD
 1. G{n} の変更ファイルだけを stage する
 1. `git diff --cached --stat` と `git diff --cached --name-status` を確認する
 1. 1 つの関心事だけが staged なら commit する
-1. commit message は `kf-g-git-commit-japanese-commit-message` に従う
 1. commit message には変更理由を書く。レビュー件数は書かない
 
 ## commit message の書き方
@@ -74,7 +73,6 @@ flowchart TD
 1. reply 本文は変更概要・commit リンク・説明理由から始める
 1. 受領クッション前置きを書かない（`ご指摘ありがとうございます`、`ご質問ありがとうございます` など、必須でない受領表現はすべて禁止）
 1. 挨拶・お礼・謝罪などの前置きを書かない
-1. `genshijin 丁寧` のクッション言葉・過度な前置き削除と整合させる
 
 ## 同じファイルに複数グループがある場合
 

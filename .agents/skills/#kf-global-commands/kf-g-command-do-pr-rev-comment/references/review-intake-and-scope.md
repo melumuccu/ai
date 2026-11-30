@@ -8,8 +8,13 @@ PR の未解決 review comment を漏れなく収集し、今回のPR内で自�
 
 GitHub への comment / reply / resolve は、bot preflight 成功後に bot helper script のみ使います。
 
-1. GitHub書き込み前に [kf-g-github-operations-bot-workflow](../../../#kf-global/kf-g-github-operations-bot-workflow/SKILL.md) の完全な preflight を実行します。
-1. bot資格情報が未設定またはpreflightが失敗した場合は、同skillのsetup手順を表示して停止します。
+1. GitHub書き込み前に次のcommandでbot preflightを実行します。
+
+   ```sh
+   node ~/.agents/credentials/github/scripts/github-agent-preflight.mjs --repo OWNER/REPO
+   ```
+
+1. bot資格情報が未設定またはpreflightが失敗した場合は、preflightが表示するsetup手順をユーザーへ伝えて停止します。
 1. 人間 `gh` 認証や `GH_TOKEN` へのfallbackは行いません。
 1. replyには次のhelper commandを使います。
 
@@ -24,8 +29,8 @@ resolveはユーザーが行い、エージェントはresolveしません。pus
 次の条件を確認してから作業を開始します。
 
 1. 対応PRのbranchとworktreeを特定します。
-1. [kf-g-git-commit-atomic-rules](../../../#kf-global/kf-g-git-commit-atomic-rules/SKILL.md) を読み、commitを1つのlogical changeへ分ける基準を確認します。
-1. このskillと [kf-g-github-operations-bot-workflow](../../../#kf-global/kf-g-github-operations-bot-workflow/SKILL.md) を読み、review commentのreply運用とBot write gateを確認します。
+1. [validation-checklist.md](validation-checklist.md) の「atomic commit との整合」を読み、commitを1つのlogical changeへ分ける基準を確認します。
+1. 上記「Bot write gate」を読み、review commentのreply運用を確認します。
 1. 未解決thread、requested changes、CI failureを一覧化します。
 
 ## 未解決threadの収集

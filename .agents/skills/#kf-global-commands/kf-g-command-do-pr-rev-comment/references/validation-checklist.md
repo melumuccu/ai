@@ -10,8 +10,6 @@
 - [ ] 各 commit 時点で lint・テスト等の必要検証が通る
 - [ ] ユーザーの既存変更を自分の commit に混ぜていない
 
-参照: `kf-g-git-commit-atomic-rules`
-
 ## GitHub PR 運用との整合
 
 - [ ] 各 review comment / thread へ個別 reply している
