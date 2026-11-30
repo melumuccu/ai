@@ -128,7 +128,7 @@ skill 名を決めるときは、次の順で考えてください。
 - `kf-g-markdown-link-internal-link-organization`
 - `kf-g-skill-review-skill-description-review`
 - `kf-g-skill-tuning-description-optimization`
-- `kf-g-git-commit-japanese-commit-message`
+- `kf-g-git-branch-branch-naming`
 - `kf-g-git-review-change-review-checkpoints`
 - `kf-g-python-test-pytest-test-addition`
 - `kf-g-shell-log-log-analysis`

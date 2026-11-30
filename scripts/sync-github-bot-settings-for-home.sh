@@ -4,7 +4,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-SOURCE_DIR="${REPO_ROOT}/.agents/skills/kf-g-github-operations-bot-workflow/sample"
+SOURCE_DIR="${REPO_ROOT}/.agents/_back/skills/#kf-global/kf-g-github-operations-bot-workflow/sample"
 DEST_DIR="${HOME}/.agents/credentials/github"
 
 show_help() {

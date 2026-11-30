@@ -206,4 +206,3 @@ skill を作成または更新したら、最後に次を簡潔に報告する�
 
 - `skill-creator` — skill 作成のベストプラクティス
 - `kf-g-skill-naming-creation-organization-rules` — skill 命名・配置
-- `kf-g-skill-authoring-body-structure-rules` — skill 本文構成

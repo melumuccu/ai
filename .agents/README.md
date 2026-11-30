@@ -10,6 +10,7 @@
 
 ```
 .agents/
+├── _back/ ... 使っていない skills の退避先（配信対象外）
 ├── custom/ ... 外部 skills 向けカスタマイズの正本
 ├── hooks/ ... Cursor hook 実装の正本（利用時は ~/.cursor/hooks へコピー）
 ├── rules/ ... ルールの設定ファイル
