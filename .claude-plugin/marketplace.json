@@ -24,30 +24,6 @@
         "./kf-g-skill-naming-creation-organization-rules",
         "./kf-g-writing-japanese-concise-structured-response"
       ],
-      "//skills": [
-        "./kf-g-agent-git-managed-workflow",
-        "./kf-g-agent-planning-design-as-final",
-        "./kf-g-agent-research-report-only-unless-approved",
-        "./kf-g-agent-review-adversarial-after-primary-response",
-        "./kf-g-agent-review-adversarial-evaluation",
-        "./kf-g-agent-review-post-implementation-two-stage",
-        "./kf-g-artifacts-sanitize",
-        "./kf-g-code-comment-rules",
-        "./kf-g-code-how-what-why-why-not-principles",
-        "./kf-g-docker-container-dev-workflow-rules",
-        "./kf-g-git-commit-atomic-rules",
-        "./kf-g-git-commit-japanese-commit-message",
-        "./kf-g-git-commit-staged-only-rules",
-        "./kf-g-git-hooks-fix-verify-layering",
-        "./kf-g-git-pr-red-green-stacked-pr",
-        "./kf-g-github-operations-bot-workflow",
-        "./kf-g-html-document-universal-single-file",
-        "./kf-g-skill-authoring-body-structure-rules",
-        "./kf-g-skill-review-modification-sample-artifacts",
-        "./kf-g-sveltekit-architecture-separation-rules",
-        "./kf-g-sveltekit-docs",
-        "./kf-g-writing-japanese-tech"
-      ],
       "source": "./.agents/skills/#kf-global",
       "strict": false
     },
@@ -82,20 +58,6 @@
         "./gh-stack",
         "./skill-creator",
         "./yomiyasu"
-      ],
-      "//skills": [
-        "./find-skills",
-        "./genshijin",
-        "./genshijin-commit",
-        "./genshijin-compress",
-        "./genshijin-crew",
-        "./genshijin-help",
-        "./genshijin-review",
-        "./genshijin-stats",
-        "./natural-japanese",
-        "./svelte-code-writer",
-        "./svelte-core-bestpractices",
-        "./tdd"
       ],
       "source": "./.agents-external-skills",
       "strict": false
