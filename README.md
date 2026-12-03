@@ -33,12 +33,13 @@ pnpm --dir packages/kf-lint test
 `npx skills add -g` は skill の正本を `~/.agents/skills` に置き、選んだ agent のディレクトリへ symlink を張る。
 Claude Code は `~/.claude/skills` しか読まないので、agent に `claude-code` を含めないと届かない。
 
-入れるときに agent を指定する:
+入れるときに、`claude-code` と `~/.agents/skills` を読む agent（`codex` など）を両方指定する:
 
 ```sh
-npx skills add melumuccu/ai -g -a claude-code -s '*' -y
+npx skills add melumuccu/ai -g -a claude-code codex -s '*' -y
 ```
 
+1. `-a claude-code` だけだと配布先が 1 か所になり、CLI は symlink ではなくコピーを `~/.claude/skills` に置く。正本の `~/.agents/skills` も更新されない。
 1. `~/.claude/skills` に同じ名前の実体フォルダがあれば、CLI がそれを消して symlink に置き換える。
 1. 更新は `npx skills update -g` で行う。正本が書き換わるので、symlink 先の Claude Code にもそのまま届く。
 1. `update -g --discover` で増えた skill は、検出した agent へリンクされる。
