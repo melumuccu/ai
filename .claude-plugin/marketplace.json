@@ -33,7 +33,8 @@
       "skills": [
         "./kf-g-command-do-issue-planning",
         "./kf-g-command-do-manual-fix-to-skill",
-        "./kf-g-command-do-pr-rev-comment"
+        "./kf-g-command-do-pr-rev-comment",
+        "./kf-g-command-do-t3-thread-coordination"
       ],
       "source": "./.agents/skills/#kf-global-commands",
       "strict": false
