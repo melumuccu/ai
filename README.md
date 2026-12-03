@@ -39,19 +39,11 @@ Claude Code は `~/.claude/skills` しか読まないので、agent に `claude-
 npx skills add melumuccu/ai -g -a claude-code -s '*' -y
 ```
 
-この CLI は、`~/.claude/skills` に同じ名前の実体フォルダがあると、確認せずに消して symlink に置き換える。
-手で置いたフォルダを残したいときは、先に退避する。
-
-agent を指定せずに入れた skill や、後から増えた skill は、次のスクリプトでまとめてリンクする:
-
-```sh
-mise run link-skills-for-claude-code-dry-run  # 行う操作だけを表示する
-mise run link-skills-for-claude-code
-```
-
-1. `~/.agents/skills/<skill>` を `~/.claude/skills/<skill>` へ symlink する。何度実行しても同じ結果になる。
-1. 既存の実体フォルダと、別の場所を指す symlink は上書きせず、`skip` と表示する。
-1. 正本から消えた skill を指す壊れた symlink は消す。
+1. `~/.claude/skills` に同じ名前の実体フォルダがあれば、CLI がそれを消して symlink に置き換える。
+1. 更新は `npx skills update -g` で行う。正本が書き換わるので、symlink 先の Claude Code にもそのまま届く。
+1. `update -g --discover` で増えた skill は、検出した agent へリンクされる。
+   ただし、Codex など別の agent の中で実行すると、その agent にしかリンクされない。
+   ターミナルか Claude Code から実行する。
 
 ## サブエージェント 設定の sync 方法
 

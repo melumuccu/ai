@@ -27,9 +27,3 @@ run = "node scripts/sync-external-skills.mjs --check"
 [tasks.test-sync-external-skills]
 description = "external skill 同期スクリプトのテストを実行する"
 run = "node --test scripts/sync-external-skills.test.mjs"
-[tasks.link-skills-for-claude-code]
-description = "~/.agents/skills の skill を ~/.claude/skills へ symlink する（実体フォルダは上書きしない）"
-run = "scripts/link-skills-for-claude-code.sh"
-[tasks.link-skills-for-claude-code-dry-run]
-description = "link-skills-for-claude-code で行う操作だけを表示する"
-run = "scripts/link-skills-for-claude-code.sh --dry-run"
