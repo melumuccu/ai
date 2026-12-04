@@ -11,6 +11,7 @@
       "description": "Repository-local skills whose names start with kf-",
       "name": "kf-global",
       "skills": [
+        "./kf-g-artifacts-creation-rules",
         "./kf-g-artifacts-sanitize",
         "./kf-g-css-flex-grid",
         "./kf-g-css-spacing-gap-margin-rules",
