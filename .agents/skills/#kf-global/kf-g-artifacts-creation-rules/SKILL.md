@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-creation-rules
-description: Mandatory authoring rules for creating artifacts (HTML documents, reports, specs, visual summaries, and standalone deliverables). Always use this skill before drafting or revising any artifact to ensure visual-first layout with diagrams, tables, and screenshots, plain high-school-level vocabulary, and short concise sentences using bulleted or numbered lists.
+description: Mandatory authoring and workflow rules for creating artifacts (HTML documents, reports, specs, visual summaries, and standalone deliverables). Always use this skill before drafting, revising, or archiving any artifact to follow the visual-first layout with diagrams/tables/screenshots, plain high-school-level Japanese vocabulary, short concise sentences, and the local HTML artifact workflow (~/artifacts placement, sequential filename reservation, Tailscale viewer URL linking, and post-task archiving).
 ---
 
 # kf-g-artifacts-creation-rules
@@ -66,6 +66,50 @@ artifacts（HTML 資料、設計メモ、調査レポート、比較資料など
 > - **安全対策**: 指定フォルダ以外のファイルは開けない仕組みにする。
 >
 > （ここに PC / スマホの画面構成図を並べて配置する）
+
+## HTML アーティファクトの配置・命名・運用手順
+
+HTML 形式のアーティファクトを作成する場合は、次の運用ルールに従う。
+
+### 1. 配置先と命名規則
+
+- **作業中・新規作成時**: `~/artifacts/` 直下に配置する。
+- **ファイル名**:
+  - 単一: `{01始まりの2桁連番}_{テーマ名}.html`（例: `01_API設計調査.html`）
+  - 同一タスクで複数: `{親連番}-{子連番}_{テーマ名}.html`（例: `02-1_競合比較.html`, `02-2_アーキテクチャ図.html`）
+- **採番基準**: `~/artifacts/` 直下と当月 `~/artifacts/YYYY/MM/` 配下の最大親連番 + 1（月ごとリセット、日付プレフィックスなし）。
+
+### 2. 作成開始時の連番先取り（必須）
+
+他セッションとの番号重複を防ぐため、作成を決めた時点でまず `reserve.py` を実行して空ファイルを作成する。
+
+```sh
+# 単一ファイル予約
+python3 ~/projects/viewer/scripts/reserve.py <テーマ名>
+
+# 同一タスクで複数予約（NN-1, NN-2, ...）
+python3 ~/projects/viewer/scripts/reserve.py <テーマ1> <テーマ2>
+
+# 既存親連番に子連番を追加
+python3 ~/projects/viewer/scripts/reserve.py --parent <親番号> <テーマ名>
+```
+
+予約された空ファイルに対して HTML を書き込む。
+
+### 3. ユーザーへのリンク提示
+
+HTML アーティファクトを作成・更新したときは、回答の先頭あたりに Tailscale 経由のビューワー直接リンクを含める。
+
+- トップ直下: `https://sawas-mac-studio.tailb3cfd6.ts.net:8766/?file=<URLエンコード済みファイル名>`
+- アーカイブ済み: `https://sawas-mac-studio.tailb3cfd6.ts.net:8766/?file=YYYY%2FMM%2F<URLエンコード済みファイル名>`
+
+### 4. タスク完了後のアーカイブ
+
+タスクが完了したら、作成した HTML を `archive.py` で `~/artifacts/YYYY/MM/` 配下へ移動する（日ディレクトリは作らない）。
+
+```sh
+python3 ~/projects/viewer/scripts/archive.py <ファイル名> [<ファイル名2> ...]
+```
 
 ## 作成前・提出前チェックリスト
 
