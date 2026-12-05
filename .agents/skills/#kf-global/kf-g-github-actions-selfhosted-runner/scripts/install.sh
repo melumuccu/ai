@@ -157,9 +157,26 @@ sudo tee "$PLIST" >/dev/null <<PLISTEOF
 PLISTEOF
 sudo chown root:wheel "$PLIST"
 sudo chmod 644 "$PLIST"
-sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
-sudo launchctl bootstrap system "$PLIST"
+# 同じ Label が動いていれば止める(専用ユーザの名前を変えるときなど)。
+# bootout は止まり切る前に戻ることがあり、すぐ bootstrap すると「Bootstrap failed: 5: Input/output error」になるので、消えるまで待つ
+if sudo launchctl print "system/$LABEL" >/dev/null 2>&1; then
+  sudo launchctl bootout "system/$LABEL" 2>/dev/null || true
+  for _ in $(seq 1 30); do
+    sudo launchctl print "system/$LABEL" >/dev/null 2>&1 || break
+    sleep 1
+  done
+  ! sudo launchctl print "system/$LABEL" >/dev/null 2>&1 || die "前の $LABEL が 30 秒たっても止まりません"
+fi
 sudo launchctl enable "system/$LABEL"
+# bootstrap も一度は失敗することがあるので、少し待って 3 回まで試す
+for n in 1 2 3; do
+  if sudo launchctl bootstrap system "$PLIST"; then break; fi
+  [ "$n" -lt 3 ] || die "LaunchDaemon を読み込めません。少し待ってから install.sh を打ち直してください"
+  echo "読み込みに失敗したので、5 秒待ってもう一度試します($n/3)"
+  sleep 5
+done
+sudo launchctl print "system/$LABEL" >/dev/null 2>&1 || die "LaunchDaemon $LABEL が読み込まれていません"
+echo "✅ LaunchDaemon を読み込んだ"
 
 # 6. 前の runner のフォルダを控えへ移す(消さない。中の認証情報は 4 で無効になっている)
 say "6. 前の runner を控えへ移す"
