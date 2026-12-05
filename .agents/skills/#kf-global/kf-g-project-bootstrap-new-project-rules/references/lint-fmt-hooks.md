@@ -54,8 +54,8 @@
 
 ## 既存方針との関係
 
-- mise / pnpm / gitleaks / pre-commit / Vite+ / kiso.css などの既存必須方針は維持する。devcontainer はオプション（デフォルト: 不適用）
-- pre-commit / CI への lint/fmt 組み込みは本 skill では必須にしない。主目的は編集後 hooks 実行。将来拡張可能
+- mise / pnpm / gitleaks / lefthook / Vite+ / kiso.css などの既存必須方針は維持する。devcontainer はオプション（デフォルト: 不適用）
+- lefthook（pre-commit） / CI への lint/fmt 組み込みは本 skill では必須にしない。主目的は編集後 hooks 実行。将来拡張可能
 
 ## 骨格サンプル
 
