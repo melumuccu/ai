@@ -21,6 +21,7 @@ description: Use this skill when designing, reviewing, or updating environment v
 - [references/architecture-and-naming.md](references/architecture-and-naming.md) — 新規設計・命名確認時: GCP 課金制約・4 要素命名規則・必須 3 ラベル・新規追加チェックリストを確認するとき
 - [references/security-and-lifecycle.md](references/security-and-lifecycle.md) — 権限・運用・レビュー時: IAM / OIDC・取得頻度・`.gitignore`・`.env` 記法・バージョン破棄・キー廃止手順を確認するとき
 - [references/ai-isolation-and-wrapper.md](references/ai-isolation-and-wrapper.md) — 変数変更・隔離設定・逸脱検知時: 4 層 AI 隔離・`gsec` 要件・引き継ぎ出力テンプレート・漏洩是正手順を確認するとき
+- [scripts/gsec](scripts/gsec) — 人間側で実行する GCP Secret Manager 安全操作ラッパー本体（Python 3 標準ライブラリのみ）
 
 ## 読み進め方
 

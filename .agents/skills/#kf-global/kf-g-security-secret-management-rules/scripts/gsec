@@ -1,0 +1,873 @@
+#!/usr/bin/env python3
+"""gsec: GCP Secret Manager wrapper for personal projects."""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import getpass
+import json
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from typing import Any, Callable, Mapping, Sequence
+
+try:
+    import tomllib  # Python 3.11+
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None  # type: ignore[assignment]
+
+MAX_PAYLOAD_BYTES = 65536
+ALLOWED_ENVS = ("prod", "stg", "dev", "common")
+SEGMENT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+SIMPLE_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+KV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
+WRANGLER_CONFIG_NAMES = ("wrangler.toml", "wrangler.jsonc", "wrangler.json")
+
+
+class GsecError(Exception):
+    """Domain or operational error with user-facing message."""
+
+
+@dataclasses.dataclass(frozen=True)
+class ParsedSecret:
+    app: str
+    module: str
+    env: str
+    purpose: str
+    raw: str
+
+    @property
+    def is_env_bundle(self) -> bool:
+        return self.purpose == "env"
+
+    @property
+    def labels(self) -> dict[str, str]:
+        return {
+            "app": self.app,
+            "module": self.module,
+            "env": self.env,
+        }
+
+    def labels_arg(self) -> str:
+        return f"app={self.app},module={self.module},env={self.env}"
+
+
+@dataclasses.dataclass(frozen=True)
+class EnvEntry:
+    kind: str  # "kv" | "comment" | "blank"
+    raw: str
+    key: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class CommandResult:
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
+def parse_secret_name(name: str) -> ParsedSecret:
+    parts = name.split("__")
+    if len(parts) != 4:
+        raise GsecError(
+            f"シークレット名 '{name}' は 4 要素形式 <app>__<module>__<env>__<purpose> に従っていません。"
+        )
+    app, module, env, purpose = parts
+    for label, value in (
+        ("app", app),
+        ("module", module),
+        ("env", env),
+        ("purpose", purpose),
+    ):
+        if not SEGMENT_RE.match(value):
+            raise GsecError(
+                f"シークレット名の {label} 要素 '{value}' が不正です（英小文字・数字・単一ハイフンのみ許可）。"
+            )
+    if env not in ALLOWED_ENVS:
+        allowed = ", ".join(ALLOWED_ENVS)
+        raise GsecError(
+            f"env 要素 '{env}' が不正です（許可値: {allowed}）。"
+        )
+    return ParsedSecret(app=app, module=module, env=env, purpose=purpose, raw=name)
+
+
+def validate_env_key(key: str) -> str:
+    if not ENV_KEY_RE.match(key):
+        raise GsecError(
+            f"キー名 '{key}' が不正です（UPPER_SNAKE_CASE のみ許可）。"
+        )
+    return key
+
+
+def _parse_default_project_from_toml(config_path: pathlib.Path) -> str | None:
+    if not config_path.is_file():
+        return None
+    raw = config_path.read_text(encoding="utf-8")
+    if tomllib is not None:
+        try:
+            data = tomllib.loads(raw)
+        except Exception as exc:
+            raise GsecError(f"設定ファイル {config_path} の解析に失敗しました: {exc}") from exc
+        value = data.get("default_project")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        return None
+
+    for line in raw.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        match = re.match(r'^default_project\s*=\s*["\']([^"\']+)["\']\s*$', stripped)
+        if match:
+            return match.group(1).strip()
+    return None
+
+
+def resolve_project(
+    cli_project: str | None,
+    env: Mapping[str, str],
+    config_path: pathlib.Path,
+) -> str:
+    if cli_project and cli_project.strip():
+        return cli_project.strip()
+    env_project = env.get("GSEC_PROJECT", "").strip()
+    if env_project:
+        return env_project
+    cfg_project = _parse_default_project_from_toml(config_path)
+    if cfg_project:
+        return cfg_project
+    raise GsecError(
+        "Vault 用 GCP プロジェクトが未指定です。"
+        "--project <id>、環境変数 GSEC_PROJECT、または "
+        f"{config_path} の default_project を設定してください"
+        "（誤爆防止のため gcloud の既定プロジェクトへはフォールバックしません）。"
+    )
+
+
+def resolve_gcloud_bin(
+    which_fn: Callable[[str], str | None] = shutil.which,
+    home_dir: pathlib.Path | None = None,
+) -> str:
+    found = which_fn("gcloud")
+    if found:
+        return found
+    home = home_dir or pathlib.Path.home()
+    candidates = (
+        home / "google-cloud-sdk" / "bin" / "gcloud",
+        pathlib.Path("/opt/homebrew/share/google-cloud-sdk/bin/gcloud"),
+        pathlib.Path("/usr/local/share/google-cloud-sdk/bin/gcloud"),
+    )
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    raise GsecError("gcloud コマンドが見つかりません。Google Cloud SDK をインストールしてください。")
+
+
+def strip_trailing_newlines(value: str) -> str:
+    return value.rstrip("\r\n")
+
+
+def mask_value(value: str) -> str:
+    length = len(value)
+    multiline = ("\n" in value) or ("\r" in value)
+    suffix = f"(複数行, {length}文字)" if multiline else f"({length}文字)"
+    if length <= 8:
+        return f"**** {suffix}"
+    sanitized = value.replace("\r", "↵").replace("\n", "↵")
+    edge = 2 if length <= 15 else 4
+    return f"{sanitized[:edge]}...{sanitized[-edge:]} {suffix}"
+
+
+def _is_quote_closed(rhs: str, quote: str) -> bool:
+    escaped = False
+    for idx in range(1, len(rhs)):
+        ch = rhs[idx]
+        if quote == '"' and escaped:
+            escaped = False
+            continue
+        if quote == '"' and ch == "\\":
+            escaped = True
+            continue
+        if ch == quote:
+            return True
+    return False
+
+
+def parse_env_document(text: str) -> list[EnvEntry]:
+    if not text:
+        return []
+    lines = text.splitlines()
+    entries: list[EnvEntry] = []
+    idx = 0
+    while idx < len(lines):
+        line = lines[idx]
+        stripped = line.strip()
+        if not stripped:
+            entries.append(EnvEntry(kind="blank", raw=line))
+            idx += 1
+            continue
+        if stripped.startswith("#"):
+            entries.append(EnvEntry(kind="comment", raw=line))
+            idx += 1
+            continue
+        match = KV_LINE_RE.match(line)
+        if not match:
+            entries.append(EnvEntry(kind="comment", raw=line))
+            idx += 1
+            continue
+
+        key = match.group(1)
+        rhs = match.group(2).lstrip()
+        chunk = [line]
+        if rhs and rhs[0] in ("'", '"') and not _is_quote_closed(rhs, rhs[0]):
+            quote = rhs[0]
+            idx += 1
+            while idx < len(lines):
+                chunk.append(lines[idx])
+                joined_rhs = "\n".join([rhs] + chunk[1:])
+                if _is_quote_closed(joined_rhs, quote):
+                    break
+                idx += 1
+        entries.append(EnvEntry(kind="kv", raw="\n".join(chunk), key=key))
+        idx += 1
+    return entries
+
+
+def format_env_value(value: str) -> str:
+    if value == "":
+        return "''"
+    if SIMPLE_VALUE_RE.match(value):
+        return value
+    if "'" not in value and "\n" not in value and "\r" not in value:
+        return f"'{value}'"
+    escaped = (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("$", "\\$")
+        .replace("`", "\\`")
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+    )
+    return f'"{escaped}"'
+
+
+def _render_entries(entries: Sequence[EnvEntry]) -> str:
+    if not entries:
+        return ""
+    return "\n".join(entry.raw for entry in entries) + "\n"
+
+
+def merge_env_key(text: str, key: str, value: str) -> tuple[str, bool, int]:
+    entries = parse_env_document(text)
+    formatted = f"{key}={format_env_value(value)}"
+    result: list[EnvEntry] = []
+    replaced = False
+    duplicates = 0
+
+    for entry in entries:
+        if entry.kind == "kv" and entry.key == key:
+            if not replaced:
+                result.append(EnvEntry(kind="kv", raw=formatted, key=key))
+                replaced = True
+            else:
+                duplicates += 1
+        else:
+            result.append(entry)
+
+    if not replaced:
+        result.append(EnvEntry(kind="kv", raw=formatted, key=key))
+
+    return _render_entries(result), replaced, duplicates
+
+
+def remove_env_key(text: str, key: str) -> tuple[str, bool]:
+    entries = parse_env_document(text)
+    result: list[EnvEntry] = []
+    removed = False
+    for entry in entries:
+        if entry.kind == "kv" and entry.key == key:
+            removed = True
+            continue
+        result.append(entry)
+    return _render_entries(result), removed
+
+
+def extract_env_keys(text: str) -> list[str]:
+    seen: set[str] = set()
+    keys: list[str] = []
+    for entry in parse_env_document(text):
+        if entry.kind == "kv" and entry.key and entry.key not in seen:
+            seen.add(entry.key)
+            keys.append(entry.key)
+    return keys
+
+
+def validate_payload_size(payload: bytes) -> None:
+    if len(payload) > MAX_PAYLOAD_BYTES:
+        raise GsecError(
+            f"シークレットサイズが上限（{MAX_PAYLOAD_BYTES} バイト / 64 KiB）を超えています: {len(payload)} バイト。"
+        )
+
+
+def _version_number(version_obj: Mapping[str, Any]) -> int:
+    name = str(version_obj.get("name", ""))
+    tail = name.rsplit("/", 1)[-1]
+    try:
+        return int(tail)
+    except ValueError:
+        return -1
+
+
+def select_old_versions(
+    versions: Sequence[Mapping[str, Any]],
+) -> tuple[Mapping[str, Any] | None, list[Mapping[str, Any]]]:
+    sorted_versions = sorted(versions, key=_version_number, reverse=True)
+    latest_enabled: Mapping[str, Any] | None = None
+    for item in sorted_versions:
+        if str(item.get("state", "")).upper() == "ENABLED":
+            latest_enabled = item
+            break
+
+    old_targets: list[Mapping[str, Any]] = []
+    for item in sorted_versions:
+        state = str(item.get("state", "")).upper()
+        if state == "DESTROYED":
+            continue
+        if latest_enabled is not None and item.get("name") == latest_enabled.get("name"):
+            continue
+        if state in ("ENABLED", "DISABLED"):
+            old_targets.append(item)
+    return latest_enabled, old_targets
+
+
+def detect_default_pull_path(cwd: pathlib.Path) -> pathlib.Path:
+    for cfg in WRANGLER_CONFIG_NAMES:
+        if (cwd / cfg).is_file():
+            return cwd / ".dev.vars"
+    return cwd / ".env"
+
+
+class RuntimeIO:
+    """Side-effect boundary for CLI execution and mocking in tests."""
+
+    def __init__(
+        self,
+        *,
+        env: Mapping[str, str] | None = None,
+        cwd: pathlib.Path | None = None,
+        config_path: pathlib.Path | None = None,
+    ) -> None:
+        self.env = dict(os.environ if env is None else env)
+        self.cwd = cwd or pathlib.Path.cwd()
+        self.config_path = config_path or (pathlib.Path.home() / ".config" / "gsec" / "config.toml")
+
+    def out(self, message: str) -> None:
+        sys.stdout.write(message + "\n")
+
+    def err(self, message: str) -> None:
+        sys.stderr.write(message + "\n")
+
+    def run_cmd(self, argv: Sequence[str], *, input_bytes: bytes | None = None) -> CommandResult:
+        proc = subprocess.run(
+            list(argv),
+            input=input_bytes,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=False,
+        )
+        return CommandResult(proc.returncode, proc.stdout, proc.stderr)
+
+    def _clipboard_read_cmd(self) -> list[str]:
+        if sys.platform == "darwin" and shutil.which("pbpaste"):
+            return ["pbpaste"]
+        for cmd in (["wl-paste", "--no-newline"], ["xclip", "-o", "-selection", "clipboard"], ["xsel", "-ob"]):
+            if shutil.which(cmd[0]):
+                return cmd
+        raise GsecError("クリップボード読み取りコマンド（pbpaste / wl-paste / xclip / xsel）が見つかりません。")
+
+    def _clipboard_write_cmd(self) -> list[str]:
+        if sys.platform == "darwin" and shutil.which("pbcopy"):
+            return ["pbcopy"]
+        for cmd in (["wl-copy"], ["xclip", "-i", "-selection", "clipboard"], ["xsel", "-ib"]):
+            if shutil.which(cmd[0]):
+                return cmd
+        raise GsecError("クリップボード書き込みコマンド（pbcopy / wl-copy / xclip / xsel）が見つかりません。")
+
+    def read_clipboard(self) -> str:
+        res = self.run_cmd(self._clipboard_read_cmd())
+        if res.returncode != 0:
+            raise GsecError(f"クリップボードの読み取りに失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}")
+        return res.stdout.decode("utf-8")
+
+    def clear_clipboard(self) -> None:
+        res = self.run_cmd(self._clipboard_write_cmd(), input_bytes=b"")
+        if res.returncode != 0:
+            self.err("警告: クリップボードのクリアに失敗しました。手動で消去してください。")
+
+    def prompt_secret(self, prompt: str) -> str:
+        try:
+            return getpass.getpass(prompt)
+        except (EOFError, KeyboardInterrupt) as exc:
+            raise GsecError("入力が中断されました。") from exc
+
+    def read_stdin(self) -> str:
+        return sys.stdin.read()
+
+    def confirm(self, prompt: str) -> bool:
+        try:
+            with open("/dev/tty", "r+", encoding="utf-8") as tty:
+                tty.write(f"{prompt} [y/N]: ")
+                tty.flush()
+                answer = tty.readline()
+        except OSError as exc:
+            raise GsecError(
+                "対話確認用の端末（/dev/tty）を開けません。人間の対話シェルから実行してください。"
+            ) from exc
+        return answer.strip().lower() in ("y", "yes")
+
+    def is_git_repo(self, path: pathlib.Path) -> bool:
+        res = self.run_cmd(["git", "-C", str(path.parent), "rev-parse", "--is-inside-work-tree"])
+        return res.returncode == 0
+
+    def is_git_ignored(self, path: pathlib.Path) -> bool:
+        res = self.run_cmd(["git", "-C", str(path.parent), "check-ignore", "-q", str(path)])
+        return res.returncode == 0
+
+    def write_secret_file(self, path: pathlib.Path, content: bytes) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(prefix=".gsec-tmp-", dir=str(path.parent))
+        try:
+            os.chmod(fd, 0o600)
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(content)
+            os.replace(tmp_name, path)
+            os.chmod(path, 0o600)
+        except Exception:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+
+class GcloudClient:
+    def __init__(self, io: RuntimeIO, project: str, gcloud_bin: str) -> None:
+        self.io = io
+        self.project = project
+        self.gcloud_bin = gcloud_bin
+
+    def _run(self, args: Sequence[str], *, input_bytes: bytes | None = None) -> CommandResult:
+        cmd = [self.gcloud_bin, *args, f"--project={self.project}"]
+        return self.io.run_cmd(cmd, input_bytes=input_bytes)
+
+    def create_secret(self, parsed: ParsedSecret) -> None:
+        res = self._run(
+            [
+                "secrets",
+                "create",
+                parsed.raw,
+                "--replication-policy=automatic",
+                f"--labels={parsed.labels_arg()}",
+            ]
+        )
+        if res.returncode != 0:
+            raise GsecError(
+                f"シークレット作成に失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}"
+            )
+
+    def access_latest(self, secret: str, *, allow_empty_initial: bool = False) -> str:
+        res = self._run(["secrets", "versions", "access", "latest", f"--secret={secret}"])
+        if res.returncode != 0:
+            stderr_text = res.stderr.decode("utf-8", "replace").strip()
+            if allow_empty_initial and ("NOT_FOUND" in stderr_text or "no versions" in stderr_text.lower()):
+                return ""
+            raise GsecError(f"シークレット最新版の取得に失敗しました: {stderr_text}")
+        return res.stdout.decode("utf-8")
+
+    def add_version(self, secret: str, payload: bytes) -> str:
+        validate_payload_size(payload)
+        res = self._run(
+            ["secrets", "versions", "add", secret, "--data-file=-", "--format=json"],
+            input_bytes=payload,
+        )
+        if res.returncode != 0:
+            raise GsecError(
+                f"新バージョンの登録に失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}"
+            )
+        try:
+            data = json.loads(res.stdout.decode("utf-8"))
+            name = str(data.get("name", ""))
+            return name.rsplit("/", 1)[-1] if "/" in name else name
+        except Exception:
+            return "latest"
+
+    def list_versions(self, secret: str) -> list[dict[str, Any]]:
+        res = self._run(["secrets", "versions", "list", secret, "--format=json"])
+        if res.returncode != 0:
+            raise GsecError(
+                f"バージョン一覧の取得に失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}"
+            )
+        return json.loads(res.stdout.decode("utf-8") or "[]")
+
+    def destroy_version(self, secret: str, version_id: str) -> None:
+        res = self._run(
+            ["secrets", "versions", "destroy", version_id, f"--secret={secret}", "--quiet"]
+        )
+        if res.returncode != 0:
+            raise GsecError(
+                f"バージョン {version_id} の破棄に失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}"
+            )
+
+    def list_secrets(self, filter_expr: str | None = None) -> list[dict[str, Any]]:
+        args = ["secrets", "list", "--format=json"]
+        if filter_expr:
+            args.append(f"--filter={filter_expr}")
+        res = self._run(args)
+        if res.returncode != 0:
+            raise GsecError(
+                f"シークレット一覧の取得に失敗しました: {res.stderr.decode('utf-8', 'replace').strip()}"
+            )
+        return json.loads(res.stdout.decode("utf-8") or "[]")
+
+
+def _read_secret_input(args: argparse.Namespace, io: RuntimeIO) -> tuple[str, bool]:
+    if args.prompt:
+        raw = io.prompt_secret("Secret value (hidden): ")
+        used_clipboard = False
+    elif args.stdin:
+        raw = io.read_stdin()
+        used_clipboard = False
+    else:
+        raw = io.read_clipboard()
+        used_clipboard = True
+
+    cleaned = strip_trailing_newlines(raw)
+    if not cleaned:
+        raise GsecError("入力値が空のため中断しました。")
+    return cleaned, used_clipboard
+
+
+def _do_pull(
+    client: GcloudClient,
+    io: RuntimeIO,
+    parsed: ParsedSecret,
+    output_arg: str | None,
+    *,
+    allow_non_dev: bool,
+    force: bool,
+) -> None:
+    if not parsed.is_env_bundle:
+        raise GsecError(
+            f"pull は .env まとめシークレット（purpose=env）専用です: '{parsed.raw}'"
+        )
+    if parsed.env != "dev" and not allow_non_dev:
+        raise GsecError(
+            f"env={parsed.env} のローカル展開は既定でブロックされます。"
+            "本当に展開する場合は --allow-non-dev を明示指定してください。"
+        )
+
+    target = pathlib.Path(output_arg) if output_arg else detect_default_pull_path(io.cwd)
+    if not target.is_absolute():
+        target = io.cwd / target
+
+    if io.is_git_repo(target) and not io.is_git_ignored(target):
+        io.err(f"警告: {target} は .gitignore の対象外です。コミット事故を防ぐため .gitignore へ登録してください。")
+        if not force and not io.confirm("このまま展開を続けますか？"):
+            raise GsecError("展開をキャンセルしました。")
+
+    if target.exists() and not force:
+        if not io.confirm(f"既存ファイル {target} を上書きしますか？"):
+            raise GsecError("展開をキャンセルしました。")
+
+    content = client.access_latest(parsed.raw)
+    io.write_secret_file(target, content.encode("utf-8"))
+    io.out(f"展開完了: {target} (mode 0600)")
+
+
+def cmd_create(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    client.create_secret(parsed)
+    io.out(f"作成完了: {parsed.raw} (project={client.project}, labels={parsed.labels_arg()}, replication=automatic)")
+    return 0
+
+
+def cmd_set(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    if not parsed.is_env_bundle:
+        raise GsecError(
+            f"set は .env まとめシークレット（purpose=env）専用です。単独シークレットには set-raw を使用してください: '{parsed.raw}'"
+        )
+    key = validate_env_key(args.key)
+    value, used_clipboard = _read_secret_input(args, io)
+
+    existing_text = client.access_latest(parsed.raw, allow_empty_initial=True)
+    merged_text, existed, duplicates = merge_env_key(existing_text, key, value)
+    payload = merged_text.encode("utf-8")
+    validate_payload_size(payload)
+
+    operation = "上書き更新" if existed else "新規追加"
+    io.out(f"Project   : {client.project}")
+    io.out(f"Secret    : {parsed.raw}")
+    io.out(f"Key       : {key} ({operation})")
+    io.out(f"Preview   : {mask_value(value)}")
+    if duplicates > 0:
+        io.err(f"注記: 既存 .env 内の重複キー {key} ({duplicates} 件) を 1 件へ正規化します。")
+
+    if not io.confirm("この内容で新バージョンを登録しますか？"):
+        io.out("キャンセルしました。")
+        return 1
+
+    version = client.add_version(parsed.raw, payload)
+    if used_clipboard:
+        io.clear_clipboard()
+        io.out("クリップボードをクリアしました。")
+
+    io.out(f"登録完了: {parsed.raw} (version={version})")
+    io.out(f"後処理リマインド: 動作確認後に旧バージョンを破棄してください -> gsec destroy-old {parsed.raw}")
+
+    if args.pull is not None:
+        pull_path = None if args.pull == "__AUTO__" else args.pull
+        _do_pull(client, io, parsed, pull_path, allow_non_dev=False, force=False)
+    return 0
+
+
+def cmd_set_raw(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    if parsed.is_env_bundle:
+        raise GsecError(
+            f"set-raw は単独トークン型（purpose!=env）専用です。.env シークレットには set を使用してください: '{parsed.raw}'"
+        )
+    value, used_clipboard = _read_secret_input(args, io)
+    payload = value.encode("utf-8")
+    validate_payload_size(payload)
+
+    io.out(f"Project   : {client.project}")
+    io.out(f"Secret    : {parsed.raw} (単独値)")
+    io.out(f"Preview   : {mask_value(value)}")
+
+    if not io.confirm("この内容で新バージョンを登録しますか？"):
+        io.out("キャンセルしました。")
+        return 1
+
+    version = client.add_version(parsed.raw, payload)
+    if used_clipboard:
+        io.clear_clipboard()
+        io.out("クリップボードをクリアしました。")
+
+    io.out(f"登録完了: {parsed.raw} (version={version})")
+    io.out(f"後処理リマインド: 動作確認後に旧バージョンを破棄してください -> gsec destroy-old {parsed.raw}")
+    return 0
+
+
+def cmd_unset(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    if not parsed.is_env_bundle:
+        raise GsecError(
+            f"unset は .env まとめシークレット（purpose=env）専用です: '{parsed.raw}'"
+        )
+    key = validate_env_key(args.key)
+    existing_text = client.access_latest(parsed.raw)
+    updated_text, removed = remove_env_key(existing_text, key)
+    if not removed:
+        raise GsecError(f"キー '{key}' は '{parsed.raw}' に存在しません。")
+
+    io.out(f"Project   : {client.project}")
+    io.out(f"Secret    : {parsed.raw}")
+    io.out(f"Remove Key: {key}")
+
+    if not io.confirm("このキーを削除した新バージョンを登録しますか？"):
+        io.out("キャンセルしました。")
+        return 1
+
+    version = client.add_version(parsed.raw, updated_text.encode("utf-8"))
+    io.out(f"削除完了: {parsed.raw} (version={version})")
+    io.out(f"後処理リマインド 1: 動作確認後に旧バージョンを破棄してください -> gsec destroy-old {parsed.raw}")
+    io.out(
+        f"後処理リマインド 2: 反映先（Cloudflare Workers / Pages Secrets、GitHub Actions Secrets 等）からも '{key}' を明示削除してください。"
+    )
+    return 0
+
+
+def cmd_pull(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    _do_pull(
+        client,
+        io,
+        parsed,
+        args.output,
+        allow_non_dev=args.allow_non_dev,
+        force=args.force,
+    )
+    return 0
+
+
+def cmd_destroy_old(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    versions = client.list_versions(parsed.raw)
+    latest_enabled, old_targets = select_old_versions(versions)
+
+    if not old_targets:
+        io.out(f"破棄対象の旧バージョンはありません: {parsed.raw}")
+        return 0
+
+    latest_id = str(latest_enabled.get("name", "")).rsplit("/", 1)[-1] if latest_enabled else "なし"
+    io.out(f"Project        : {client.project}")
+    io.out(f"Secret         : {parsed.raw}")
+    io.out(f"残す最新有効版 : version {latest_id}")
+    io.out("破棄対象バージョン:")
+    for item in old_targets:
+        ver_id = str(item.get("name", "")).rsplit("/", 1)[-1]
+        state = item.get("state", "UNKNOWN")
+        created = item.get("createTime", "-")
+        io.out(f"  - version {ver_id} ({state}, created={created})")
+
+    if not io.confirm(f"上記 {len(old_targets)} 件を完全破棄（Destroy）しますか？"):
+        io.out("キャンセルしました。")
+        return 1
+
+    for item in old_targets:
+        ver_id = str(item.get("name", "")).rsplit("/", 1)[-1]
+        client.destroy_version(parsed.raw, ver_id)
+        io.out(f"破棄完了: {parsed.raw} version {ver_id}")
+    return 0
+
+
+def cmd_list(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    filters: list[str] = []
+    if args.app:
+        filters.append(f"labels.app={args.app}")
+    if args.module:
+        filters.append(f"labels.module={args.module}")
+    if args.env:
+        filters.append(f"labels.env={args.env}")
+    filter_expr = " AND ".join(filters) if filters else None
+
+    secrets = client.list_secrets(filter_expr)
+    if not secrets:
+        io.out("該当するシークレットはありません。")
+        return 0
+
+    io.out(f"{'SECRET':<44} {'APP':<14} {'MODULE':<12} {'ENV':<8}")
+    io.out("-" * 82)
+    for item in secrets:
+        name = str(item.get("name", "")).rsplit("/", 1)[-1]
+        labels = item.get("labels") or {}
+        io.out(
+            f"{name:<44} {str(labels.get('app', '-')):<14} "
+            f"{str(labels.get('module', '-')):<12} {str(labels.get('env', '-')):<8}"
+        )
+    return 0
+
+
+def cmd_keys(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> int:
+    parsed = parse_secret_name(args.secret)
+    if not parsed.is_env_bundle:
+        raise GsecError(
+            f"keys は .env まとめシークレット（purpose=env）専用です: '{parsed.raw}'"
+        )
+    text = client.access_latest(parsed.raw, allow_empty_initial=True)
+    keys = extract_env_keys(text)
+    if not keys:
+        io.out(f"登録済みキーはありません: {parsed.raw}")
+        return 0
+    for key in keys:
+        io.out(key)
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="gsec",
+        description="GCP Secret Manager 安全操作ラッパー（Vault 専用・メモリ上処理）",
+    )
+    parser.add_argument(
+        "-P",
+        "--project",
+        help="Vault 用 GCP プロジェクト ID（未指定時は GSEC_PROJECT -> ~/.config/gsec/config.toml）",
+    )
+
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_create = sub.add_parser("create", help="4 要素命名・3 ラベル・自動レプリケーションで箱を作成")
+    p_create.add_argument("secret", help="<app>__<module>__<env>__<purpose>")
+    p_create.set_defaults(handler=cmd_create)
+
+    p_set = sub.add_parser("set", help=".env まとめシークレットの指定キーを安全に置換・追記")
+    p_set.add_argument("secret", help="<app>__<module>__<env>__env")
+    p_set.add_argument("key", help="UPPER_SNAKE_CASE の環境変数名")
+    src_set = p_set.add_mutually_exclusive_group()
+    src_set.add_argument("-p", "--prompt", action="store_true", help="非表示プロンプトから入力")
+    src_set.add_argument("--stdin", action="store_true", help="標準入力から読み取り")
+    p_set.add_argument(
+        "--pull",
+        nargs="?",
+        const="__AUTO__",
+        default=None,
+        help="登録後にローカルへ展開（パス省略時は自動判定）",
+    )
+    p_set.set_defaults(handler=cmd_set)
+
+    p_raw = sub.add_parser("set-raw", help="単独トークン型シークレットを登録・更新")
+    p_raw.add_argument("secret", help="<app>__<module>__<env>__<purpose>（purpose != env）")
+    src_raw = p_raw.add_mutually_exclusive_group()
+    src_raw.add_argument("-p", "--prompt", action="store_true", help="非表示プロンプトから入力")
+    src_raw.add_argument("--stdin", action="store_true", help="標準入力から読み取り")
+    p_raw.set_defaults(handler=cmd_set_raw)
+
+    p_unset = sub.add_parser("unset", help=".env まとめシークレットから指定キーを削除")
+    p_unset.add_argument("secret", help="<app>__<module>__<env>__env")
+    p_unset.add_argument("key", help="削除する UPPER_SNAKE_CASE の環境変数名")
+    p_unset.set_defaults(handler=cmd_unset)
+
+    p_pull = sub.add_parser("pull", help="dev 環境の .env シークレットをローカルへ展開")
+    p_pull.add_argument("secret", help="<app>__<module>__dev__env")
+    p_pull.add_argument("output", nargs="?", default=None, help="出力先ファイルパス（省略時は自動判定）")
+    p_pull.add_argument("--allow-non-dev", action="store_true", help="dev 以外の環境を展開する明示フラグ")
+    p_pull.add_argument("--force", action="store_true", help="上書き確認をスキップ")
+    p_pull.set_defaults(handler=cmd_pull)
+
+    p_destroy = sub.add_parser("destroy-old", help="最新有効版以外の旧バージョンを一括破棄")
+    p_destroy.add_argument("secret", help="<app>__<module>__<env>__<purpose>")
+    p_destroy.set_defaults(handler=cmd_destroy_old)
+
+    p_list = sub.add_parser("list", help="ラベル絞り込みでシークレット一覧を表示（実値非表示）")
+    p_list.add_argument("--app", help="app ラベルで絞り込み")
+    p_list.add_argument("--module", help="module ラベルで絞り込み")
+    p_list.add_argument("--env", choices=ALLOWED_ENVS, help="env ラベルで絞り込み")
+    p_list.set_defaults(handler=cmd_list)
+
+    p_keys = sub.add_parser("keys", help=".env まとめシークレットのキー名一覧のみ表示（実値非表示）")
+    p_keys.add_argument("secret", help="<app>__<module>__<env>__env")
+    p_keys.set_defaults(handler=cmd_keys)
+
+    return parser
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    io: RuntimeIO | None = None,
+    gcloud_bin: str | None = None,
+) -> int:
+    runtime_io = io or RuntimeIO()
+    parser = build_parser()
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    try:
+        project = resolve_project(args.project, runtime_io.env, runtime_io.config_path)
+        resolved_gcloud = gcloud_bin or resolve_gcloud_bin()
+        client = GcloudClient(runtime_io, project, resolved_gcloud)
+        return int(args.handler(args, client, runtime_io))
+    except GsecError as exc:
+        runtime_io.err(f"エラー: {exc}")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
