@@ -23,6 +23,7 @@
         "./kf-g-dependency-library-selection-policy",
         "./kf-g-github-actions-selfhosted-runner",
         "./kf-g-project-bootstrap-new-project-rules",
+        "./kf-g-skill-authoring-body-structure-rules",
         "./kf-g-skill-naming-creation-organization-rules",
         "./kf-g-writing-japanese-concise-structured-response"
       ],
