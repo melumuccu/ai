@@ -85,13 +85,13 @@ HTML 形式のアーティファクトを作成する場合は、次の運用ル
 
 ```sh
 # 単一ファイル予約
-python3 ~/projects/viewer/scripts/reserve.py <テーマ名>
+python3 ~/projects/coding-ai/viewer/scripts/reserve.py <テーマ名>
 
 # 同一タスクで複数予約（NN-1, NN-2, ...）
-python3 ~/projects/viewer/scripts/reserve.py <テーマ1> <テーマ2>
+python3 ~/projects/coding-ai/viewer/scripts/reserve.py <テーマ1> <テーマ2>
 
 # 既存親連番に子連番を追加
-python3 ~/projects/viewer/scripts/reserve.py --parent <親番号> <テーマ名>
+python3 ~/projects/coding-ai/viewer/scripts/reserve.py --parent <親番号> <テーマ名>
 ```
 
 予約された空ファイルに対して HTML を書き込む。
@@ -100,15 +100,15 @@ python3 ~/projects/viewer/scripts/reserve.py --parent <親番号> <テーマ名>
 
 HTML アーティファクトを作成・更新したときは、回答の先頭あたりに Tailscale 経由のビューワー直接リンクを含める。
 
-- トップ直下: `https://sawas-mac-studio.tailb3cfd6.ts.net:8766/?file=<URLエンコード済みファイル名>`
-- アーカイブ済み: `https://sawas-mac-studio.tailb3cfd6.ts.net:8766/?file=YYYY%2FMM%2F<URLエンコード済みファイル名>`
+- トップ直下: `https://coding-ai-viewer.tailb3cfd6.ts.net/?file=<URLエンコード済みファイル名>`
+- アーカイブ済み: `https://coding-ai-viewer.tailb3cfd6.ts.net/?file=YYYY%2FMM%2F<URLエンコード済みファイル名>`
 
 ### 4. タスク完了後のアーカイブ
 
 タスクが完了したら、作成した HTML を `archive.py` で `~/artifacts/YYYY/MM/` 配下へ移動する（日ディレクトリは作らない）。
 
 ```sh
-python3 ~/projects/viewer/scripts/archive.py <ファイル名> [<ファイル名2> ...]
+python3 ~/projects/coding-ai/viewer/scripts/archive.py <ファイル名> [<ファイル名2> ...]
 ```
 
 ## 作成前・提出前チェックリスト
