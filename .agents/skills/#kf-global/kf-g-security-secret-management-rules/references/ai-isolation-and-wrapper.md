@@ -32,9 +32,30 @@
 1. 実値が必要な場合はユーザーへチャット貼付を求めず、専用ラッパーコマンド（`gsec`）での登録手順を案内する
 1. 実値の登録・更新・本番反映は人間側へ引き継ぐ
 
-## 人間側ラッパーコマンド（仮称: `gsec`）運用
+## 人間側ラッパーコマンド（`gsec`）運用
 
-AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さず、GCP コンソール手作業の手間を省くため、人間側のローカル環境（AI サンドボックス外）に固定の専用ラッパーコマンドを配置する。
+AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さず、GCP コンソール手作業の手間を省くため、本スキルに人間側専用ラッパーコマンド [scripts/gsec](../scripts/gsec)（Python 3 標準ライブラリのみ）を同梱する。
+
+### 初回セットアップ（人間側の端末）
+
+1. グローバルスキル同期後、`~/.agents/skills/kf-g-security-secret-management-rules/scripts/gsec` を直接実行するか、`~/.local/bin/gsec` へ symlink を張る:
+   ```sh
+   ln -sf ~/.agents/skills/kf-g-security-secret-management-rules/scripts/gsec ~/.local/bin/gsec
+   ```
+1. Vault 用 GCP プロジェクトを環境変数 `GSEC_PROJECT`、または `~/.config/gsec/config.toml`（`default_project = "<vault-project-id>"`）へ設定する（誤爆防止のため `gcloud` の既定プロジェクトへはフォールバックしない）
+
+### 主なサブコマンド
+
+| サブコマンド | 用途 |
+| --- | --- |
+| `gsec create <secret>` | 4 要素命名・必須 3 ラベル・自動レプリケーションを強制して箱を作成 |
+| `gsec set <secret> <KEY> [-p\|--prompt] [--pull]` | `.env` まとめシークレット（`purpose=env`）の指定キーのみ安全マージして新バージョン登録 |
+| `gsec set-raw <secret> [-p\|--prompt]` | 単独トークン型（`purpose!=env`）を単独値として登録・更新 |
+| `gsec unset <secret> <KEY>` | `.env` シークレットから指定キーを削除し、反映先の残留削除リマインドを表示 |
+| `gsec pull <secret> [path]` | `dev` 環境の `.env` をローカル（`.dev.vars` / `.env`、権限 `0600`）へ展開 |
+| `gsec destroy-old <secret>` | 最新有効版以外の `ENABLED` / `DISABLED` バージョンを確認のうえ一括破棄（Destroy） |
+| `gsec list [--app ... --module ... --env ...]` | ラベル絞り込みでシークレット一覧を表示（実値は非表示） |
+| `gsec keys <secret>` | `.env` シークレットの登録済みキー名のみ表示（実値は非表示） |
 
 ### 生 `gcloud` 書き換えワンライナーを専用ラッパーへ置き換える理由
 
@@ -54,8 +75,8 @@ AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さ�
    - 登録成功後にクリップボードを空文字で上書きクリアする
    - クリップボード履歴ツール（Raycast / Alfred / Maccy / Windows 履歴等）利用時の対策として、クリップボード直読みに加えて**プロンプトへの非表示ペースト入力（`read -rs` 相当）**を選べるフォールバックを用意する
 1. **旧バージョン破棄とローカル反映**:
-   - 新バージョン登録後、無料枠維持のため旧バージョンの破棄（Destroy）確認または自動破棄を実行する
-   - 開発環境（`dev`）向けであれば、必要に応じてローカルの `.dev.vars` / `.env` への展開を続けて実行できるようにする
+   - 新バージョン登録直後は自動破棄せず、動作確認後に `gsec destroy-old <secret>` で旧バージョンを一括破棄（Destroy）する運用を既定とする
+   - 開発環境（`dev`）向けでは、`gsec pull <secret>` または `gsec set --pull` でローカルの `.dev.vars` / `.env`（権限 `0600`）へ展開できるようにする
 
 ## AI から人間への引き継ぎ出力手順
 
