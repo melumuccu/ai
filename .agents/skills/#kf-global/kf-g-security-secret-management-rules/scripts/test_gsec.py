@@ -1,12 +1,16 @@
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 import pathlib
+import pty
 import stat
+import sys
 import tempfile
 import unittest
 from typing import Any, Sequence
+from unittest import mock
 
 SCRIPT_PATH = pathlib.Path(__file__).resolve().parent / "gsec"
 
@@ -350,6 +354,45 @@ class SubcommandFlowTests(unittest.TestCase):
         self.assertEqual(rc_keys, 0)
         self.assertEqual(io_keys.stdout_lines, ["KEY_A", "KEY_B"])
         self.assertNotIn("super_secret_val", "\n".join(io_keys.stdout_lines))
+
+
+class ConfirmTtyRegressionTests(unittest.TestCase):
+    def test_confirm_with_real_pty_stdin(self) -> None:
+        master_fd, slave_fd = pty.openpty()
+        try:
+            os.write(master_fd, b"y\n")
+            with os.fdopen(slave_fd, "r", encoding="utf-8") as slave_in:
+                err_buf = io.StringIO()
+                runtime_io = gsec.RuntimeIO()
+                with mock.patch.object(sys, "stdin", slave_in), mock.patch.object(sys, "stderr", err_buf):
+                    self.assertTrue(runtime_io.confirm("Proceed?"))
+                self.assertIn("Proceed? [y/N]: ", err_buf.getvalue())
+        finally:
+            os.close(master_fd)
+
+    def test_confirm_non_tty_stdin_opens_separate_read_write_handles(self) -> None:
+        master_fd, slave_fd = pty.openpty()
+        slave_path = os.ttyname(slave_fd)
+        real_open = open
+        try:
+            os.write(master_fd, b"n\n")
+            fake_stdin = io.StringIO("")
+            runtime_io = gsec.RuntimeIO()
+
+            def open_redirect(path, mode="r", *args, **kwargs):
+                if path == "/dev/tty":
+                    self.assertIn(mode, ("r", "w"))
+                    return real_open(slave_path, mode, *args, **kwargs)
+                return real_open(path, mode, *args, **kwargs)
+
+            with (
+                mock.patch.object(sys, "stdin", fake_stdin),
+                mock.patch("builtins.open", side_effect=open_redirect),
+            ):
+                self.assertFalse(runtime_io.confirm("Proceed?"))
+        finally:
+            os.close(slave_fd)
+            os.close(master_fd)
 
 
 if __name__ == "__main__":

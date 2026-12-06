@@ -420,12 +420,24 @@ class RuntimeIO:
         return sys.stdin.read()
 
     def confirm(self, prompt: str) -> bool:
+        if sys.stdin.isatty():
+            try:
+                sys.stderr.write(f"{prompt} [y/N]: ")
+                sys.stderr.flush()
+                answer = sys.stdin.readline()
+            except (EOFError, KeyboardInterrupt):
+                return False
+            return answer.strip().lower() in ("y", "yes")
+
         try:
-            with open("/dev/tty", "r+", encoding="utf-8") as tty:
-                tty.write(f"{prompt} [y/N]: ")
-                tty.flush()
-                answer = tty.readline()
-        except OSError as exc:
+            with (
+                open("/dev/tty", "w", encoding="utf-8") as tty_out,
+                open("/dev/tty", "r", encoding="utf-8") as tty_in,
+            ):
+                tty_out.write(f"{prompt} [y/N]: ")
+                tty_out.flush()
+                answer = tty_in.readline()
+        except (OSError, EOFError, KeyboardInterrupt) as exc:
             raise GsecError(
                 "対話確認用の端末（/dev/tty）を開けません。人間の対話シェルから実行してください。"
             ) from exc
