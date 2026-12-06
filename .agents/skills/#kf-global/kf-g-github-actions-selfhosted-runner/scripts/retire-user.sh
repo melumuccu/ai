@@ -4,7 +4,8 @@
 # 手順: 同じ skill の references/host-install-verify.md「専用ユーザの名前を変える・外す」
 #
 # - ログインユーザで打つ(sudo で打たない)。管理者の操作は中で sudo する。
-# - そのユーザで動く LaunchDaemon・プロセスが残っていれば、何もせずに止まる。
+# - そのユーザで動く LaunchDaemon か、macOS の下働き(/usr/sbin・/usr/libexec・/System)以外のプロセスが残っていれば、何もせずに止まる。
+#   下働きだけなら、y を打った後に止めてから消す。
 # - ホームは ~/projects/_back/runner-user-<ユーザ>-<日時> へ移し、持ち主をログインユーザに変える(消さない)。
 # - ユーザとグループそのものは戻せない。消す前に中身を見せ、y を打ったときだけ消す。
 #
@@ -40,8 +41,18 @@ say "1. まだ使われていないか"
 daemons=$(grep -lE "<string>$TARGET</string>" /Library/LaunchDaemons/*.plist 2>/dev/null || true)
 [ -z "$daemons" ] || die "$TARGET で動く LaunchDaemon が残っています。先に install.sh で別のユーザへ移してください:
 $daemons"
-if ps -axo uid= | awk '{print $1}' | grep -qx "$uid"; then die "$TARGET(UID $uid)のプロセスが動いています。止まってから打ってください"; fi
-echo "✅ LaunchDaemon もプロセスも無い"
+# runner が動いていた間に macOS が起こした下働き(distnoted・lsd など)は、runner が止まっても残る。
+# それらは消す前に止めてよい。それ以外(runner・job が起こした物)が残っていれば止まる
+procs=$(ps -axo uid=,pid=,command= | awk -v u="$uid" '$1==u {$1=""; sub(/^ /,""); print}')
+others=$(printf '%s\n' "$procs" | awk 'NF && $2 !~ "^(/usr/sbin/|/usr/libexec/|/System/)"')
+[ -z "$others" ] || die "$TARGET(UID $uid)で、macOS の下働き以外のプロセスが動いています。止まってから打ってください:
+$others"
+helpers=$(printf '%s\n' "$procs" | awk 'NF')
+if [ -n "$helpers" ]; then
+  echo "macOS の下働きだけが残っている(消す前に止める):"
+  printf '%s\n' "$helpers"
+fi
+echo "✅ LaunchDaemon も runner のプロセスも無い"
 
 say "2. $TARGET の中身(読むだけ)"
 id "$TARGET"
@@ -53,7 +64,19 @@ printf '\n%s を消します。ホームは %s/ へ移します。よければ y
 read -r answer
 [ "$answer" = y ] || die "y 以外だったので何もしていません"
 
-say "3. ホームを控えへ移す"
+if [ -n "$helpers" ]; then
+  say "3. macOS の下働きを止める"
+  # 下働きは launchd のユーザの領域(user/<UID>)で動き、pkill しても起こし直される。先に領域を畳む
+  sudo launchctl bootout "user/$uid" 2>/dev/null || true
+  sudo pkill -u "$uid" || true
+  for _ in $(seq 1 10); do pgrep -u "$uid" >/dev/null || break; sleep 1; done
+  sudo pkill -9 -u "$uid" 2>/dev/null || true
+  sleep 1
+  ! pgrep -u "$uid" >/dev/null || die "$TARGET のプロセスが止まりません。何もせずに止めます"
+  echo "止めた"
+fi
+
+say "4. ホームを控えへ移す"
 if sudo test -d "$home"; then
   mkdir -p "$BACKUP_ROOT"
   dest="$BACKUP_ROOT/runner-user-$TARGET-$(date +%Y%m%d-%H%M%S)"
@@ -65,11 +88,11 @@ else
   echo "ホームはもう無い"
 fi
 
-say "4. ユーザとグループを消す"
+say "5. ユーザとグループを消す"
 sudo dscl . -delete "/Users/$TARGET"
 if dscl . -read "/Groups/$TARGET" >/dev/null 2>&1; then sudo dscl . -delete "/Groups/$TARGET"; fi
 
-say "5. 確かめ"
+say "6. 確かめ"
 fail=0
 if dscl . -read "/Users/$TARGET" >/dev/null 2>&1; then echo "❌ ユーザ $TARGET がまだある"; fail=1; else echo "✅ ユーザ $TARGET は無い"; fi
 if dscl . -read "/Groups/$TARGET" >/dev/null 2>&1; then echo "❌ グループ $TARGET がまだある"; fail=1; else echo "✅ グループ $TARGET は無い"; fi
