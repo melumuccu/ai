@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-creation-rules
-description: Mandatory authoring and workflow rules for creating artifacts (HTML documents, reports, specs, visual summaries, and standalone deliverables). Always use this skill before drafting, revising, or archiving any artifact to follow the visual-first layout with diagrams/tables/screenshots, plain high-school-level Japanese vocabulary, short concise sentences, and the local HTML artifact workflow (~/artifacts placement, sequential filename reservation, Tailscale viewer URL linking, and post-task archiving).
+description: Mandatory authoring, design-token, and workflow rules for creating artifacts (HTML documents, reports, specs, visual summaries, and standalone deliverables). Always use this skill before drafting, revising, or archiving any artifact to follow the visual-first layout with diagrams/tables/screenshots, plain high-school-level Japanese vocabulary, short concise sentences, shared HTML design tokens (references/design-tokens.md), and the local HTML artifact workflow (~/artifacts placement, sequential filename reservation, Tailscale viewer URL linking, and post-task archiving).
 ---
 
 # kf-g-artifacts-creation-rules
@@ -11,7 +11,7 @@ artifacts（HTML 資料、設計メモ、調査レポート、比較資料など
 
 ## 3 つの基本原則
 
-### 1. ビジュアル重視（テキストは最小限）
+### ビジュアル重視（テキストは最小限）
 
 文章だけで説明しようとしない。視線を動かすだけで要点が頭に入る構成を優先する。
 
@@ -20,7 +20,7 @@ artifacts（HTML 資料、設計メモ、調査レポート、比較資料など
 - 画面や UI の説明では、文章で長々と描写せず、スクリーンショットやワイヤーフレーム図を載せる。
 - 1 画面に文字がぎっしり詰まらないよう、余白・見出し・アイコン・色分けで情報の塊を作る。
 
-### 2. 高校生に伝わる語彙
+### 高校生に伝わる語彙
 
 専門知識がなくても読める平易な言葉を選ぶ。背伸びした表現や不必要なカタカナ語を避ける。
 
@@ -31,7 +31,7 @@ artifacts（HTML 資料、設計メモ、調査レポート、比較資料など
   - 例: `ローカルストレージ（ブラウザ内の保存領域）`
 - 抽象的な説明より、具体的な例や操作イメージで伝える。
 
-### 3. 1 文を短く、簡潔に
+### 1 文を短く、簡潔に
 
 1 つの文に複数の内容を詰め込まない。読み手が息継ぎせずに理解できる長さを保つ。
 
@@ -67,11 +67,18 @@ artifacts（HTML 資料、設計メモ、調査レポート、比較資料など
 >
 > （ここに PC / スマホの画面構成図を並べて配置する）
 
+## HTML デザイントークンとスタイル基準
+
+HTML 形式のアーティファクトでは、毎回配色や余白を独自に組まず、共通のデザイントークン（CSS カスタムプロパティ・タイポグラフィ・余白・基本コンポーネント）を適用する。
+
+- **詳細リファレンス**: [references/design-tokens.md](references/design-tokens.md) — HTML を書き始める前に必ず開き、標準 `:root` 定義・カラー使い分け・タイポグラフィ・レイアウト基準を参照する。
+- **テーマカラー上書き**: サービス固有のテーマカラーがある場合は、`--primary` 系 3 トークンと `.hero` グラデーション末尾のみ差し替え、その他のトークンは維持する。
+
 ## HTML アーティファクトの配置・命名・運用手順
 
 HTML 形式のアーティファクトを作成する場合は、次の運用ルールに従う。
 
-### 1. 配置先と命名規則
+### 配置先と命名規則
 
 - **作業中・新規作成時**: `~/artifacts/` 直下に配置する。
 - **ファイル名**:
@@ -79,7 +86,7 @@ HTML 形式のアーティファクトを作成する場合は、次の運用ル
   - 同一タスクで複数: `{親連番}-{子連番}_{テーマ名}.html`（例: `02-1_競合比較.html`, `02-2_アーキテクチャ図.html`）
 - **採番基準**: `~/artifacts/` 直下と当月 `~/artifacts/YYYY/MM/` 配下の最大親連番 + 1（月ごとリセット、日付プレフィックスなし）。
 
-### 2. 作成開始時の連番先取り（必須）
+### 作成開始時の連番先取り（必須）
 
 他セッションとの番号重複を防ぐため、作成を決めた時点でまず `reserve.py` を実行して空ファイルを作成する。
 
@@ -96,14 +103,14 @@ python3 ~/projects/coding-ai/viewer/scripts/reserve.py --parent <親番号> <テ
 
 予約された空ファイルに対して HTML を書き込む。
 
-### 3. ユーザーへのリンク提示
+### ユーザーへのリンク提示
 
 HTML アーティファクトを作成・更新したときは、回答の先頭あたりに Tailscale 経由のビューワー直接リンクを含める。
 
 - トップ直下: `https://coding-ai-viewer.tailb3cfd6.ts.net/?file=<URLエンコード済みファイル名>`
 - アーカイブ済み: `https://coding-ai-viewer.tailb3cfd6.ts.net/?file=YYYY%2FMM%2F<URLエンコード済みファイル名>`
 
-### 4. タスク完了後のアーカイブ
+### タスク完了後のアーカイブ
 
 タスクが完了したら、作成した HTML を `archive.py` で `~/artifacts/YYYY/MM/` 配下へ移動する（日ディレクトリは作らない）。
 
@@ -118,4 +125,5 @@ python3 ~/projects/coding-ai/viewer/scripts/archive.py <ファイル名> [<フ�
 - 高校生が読んで意味が止まる専門用語や言い回しが残っていないか
 - 1 文が長すぎないか（3 行以上の塊になった段落がないか）
 - Bullet list・Num list・表を使って、ひと目でスキャンできる形になっているか
+- HTML 形式の場合、[references/design-tokens.md](references/design-tokens.md) の共通デザイントークン（配色・タイポグラフィ・余白・レスポンシブ基準）に沿っているか
 - 必要に応じて `kf-g-artifacts-sanitize` も適用し、会話のやり取りや制作過程のメモが紛れ込んでいないか
