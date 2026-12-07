@@ -56,6 +56,7 @@ AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さ�
 | `gsec destroy-old <secret>` | 最新有効版以外の `ENABLED` / `DISABLED` バージョンを確認のうえ一括破棄（Destroy） |
 | `gsec list [--app ... --module ... --env ...]` | ラベル絞り込みでシークレット一覧を表示（実値は非表示） |
 | `gsec keys <secret>` | `.env` シークレットの登録済みキー名のみ表示（実値は非表示） |
+| `gsec run [--require K1,K2] <secret...> -- <cmd...>` | `.env` シークレットをメモリ上で展開して子プロセスへ注入実行（ディスク書き込みなし・`os.execvpe` 置換・危険キー拒否） |
 
 ### 生 `gcloud` 書き換えワンライナーを専用ラッパーへ置き換える理由
 

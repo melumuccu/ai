@@ -56,6 +56,8 @@ class FakeIO(gsec.RuntimeIO):
         self.git_ignored = git_ignored
         self.cmd_handler = cmd_handler
         self.commands: list[tuple[list[str], bytes | None]] = []
+        self.exec_calls: list[tuple[list[str], dict[str, str]]] = []
+        self.exec_return_code: int = 0
         self.stdout_lines: list[str] = []
         self.stderr_lines: list[str] = []
 
@@ -71,6 +73,10 @@ class FakeIO(gsec.RuntimeIO):
         if self.cmd_handler is not None:
             return self.cmd_handler(cmd_list, input_bytes)
         return gsec.CommandResult(0, b"", b"")
+
+    def exec_cmd(self, argv: Sequence[str], env: dict[str, str]) -> int:
+        self.exec_calls.append((list(argv), dict(env)))
+        return self.exec_return_code
 
     def read_clipboard(self) -> str:
         return self.clipboard_value
@@ -393,6 +399,191 @@ class ConfirmTtyRegressionTests(unittest.TestCase):
         finally:
             os.close(slave_fd)
             os.close(master_fd)
+
+
+class EnvDecodePropertyTests(unittest.TestCase):
+    def test_decode_format_roundtrip_property(self) -> None:
+        samples = [
+            "",
+            "simple-val_1.2:3/a@b+c",
+            "has space and\ttab",
+            "$dollar#hash",
+            "it's $100 and `cmd`",
+            'quote "inside" and \\backslash',
+            "line1\nline2\nline3",
+            "crlf\r\nline2\rtrailing",
+            "single'quote\nwith\nnewlines and \"double\" and $var and \\path",
+            "日本語の値 $100 'テスト'",
+            "   leading and trailing   ",
+            "===equals===",
+        ]
+        for idx, val in enumerate(samples):
+            doc = f"KEY_{idx}={gsec.format_env_value(val)}\n"
+            decoded = gsec.decode_env_document(doc, secret_name="app__mod__prod__env")
+            self.assertEqual(decoded[f"KEY_{idx}"], val, msg=f"roundtrip failed for sample {idx}: {val!r}")
+
+    def test_decode_rejects_invalid_syntax_without_leaking_values(self) -> None:
+        secret_sentinel = "SENSITIVE_TOKEN_XYZ987"
+        bad_docs = [
+            f"A='unclosed {secret_sentinel}",
+            f'A="unclosed {secret_sentinel}',
+            f"A='ok' trailing_{secret_sentinel}",
+            f'A="ok" trailing_{secret_sentinel}',
+            f'A="bad \\x escape {secret_sentinel}"',
+            f"A=unquoted {secret_sentinel}",
+            f"A=unquoted${secret_sentinel}",
+            f"A=unquoted#{secret_sentinel}",
+            f"A={secret_sentinel}\nA=second\n",
+            f"bad_lower={secret_sentinel}\n",
+            f"not_a_kv_line_{secret_sentinel}\n",
+        ]
+        for doc in bad_docs:
+            with self.assertRaises(gsec.GsecError) as ctx:
+                gsec.decode_env_document(doc, secret_name="app__mod__prod__env")
+            self.assertNotIn(secret_sentinel, str(ctx.exception))
+
+
+class RunSubcommandTests(unittest.TestCase):
+    def test_run_merges_multiple_secrets_and_keeps_stdout_clean(self) -> None:
+        secrets_map = {
+            "coding-ai__mem0__prod__env": (
+                "# comment\n"
+                "OPENAI_API_KEY=sk-test-123\n"
+                "POSTGRES_PASSWORD='p@ss $word #1'\n"
+            ),
+            "coding-ai__trace__prod__env": (
+                "TAILSCALE_AUTH_KEY=tskey-auth-abc\n"
+                "TAILSCALE_EXTRA_ARGS='--advertise-tags=tag:coding-ai'\n"
+            ),
+        }
+
+        def handler(cmd: list[str], inp: bytes | None):
+            secret_flag = [a for a in cmd if a.startswith("--secret=")][0]
+            name = secret_flag.split("=", 1)[1]
+            return gsec.CommandResult(0, secrets_map[name].encode("utf-8"), b"")
+
+        io = FakeIO(env={"GSEC_PROJECT": "vault-proj", "EXISTING": "keep"}, cmd_handler=handler)
+        rc = gsec.main(
+            [
+                "run",
+                "--require",
+                "OPENAI_API_KEY,POSTGRES_PASSWORD",
+                "--require",
+                "TAILSCALE_AUTH_KEY",
+                "coding-ai__mem0__prod__env",
+                "coding-ai__trace__prod__env",
+                "--",
+                "docker",
+                "compose",
+                "--project",
+                "coding-ai",
+                "up",
+                "-d",
+            ],
+            io=io,
+            gcloud_bin="gcloud",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(io.stdout_lines, [])
+        self.assertEqual(len(io.exec_calls), 1)
+        argv, env = io.exec_calls[0]
+        self.assertEqual(argv, ["docker", "compose", "--project", "coding-ai", "up", "-d"])
+        self.assertEqual(env["OPENAI_API_KEY"], "sk-test-123")
+        self.assertEqual(env["POSTGRES_PASSWORD"], "p@ss $word #1")
+        self.assertEqual(env["TAILSCALE_AUTH_KEY"], "tskey-auth-abc")
+        self.assertEqual(env["TAILSCALE_EXTRA_ARGS"], "--advertise-tags=tag:coding-ai")
+        self.assertEqual(env["EXISTING"], "keep")
+
+    def test_run_prefers_secret_over_parent_env_and_notifies_stderr_only(self) -> None:
+        def handler(cmd: list[str], inp: bytes | None):
+            return gsec.CommandResult(0, b"OPENAI_API_KEY=from-secret-999\n", b"")
+
+        io = FakeIO(
+            env={"GSEC_PROJECT": "vault-proj", "OPENAI_API_KEY": "from-parent-000"},
+            cmd_handler=handler,
+        )
+        rc = gsec.main(
+            ["run", "coding-ai__mem0__prod__env", "--", "env"],
+            io=io,
+            gcloud_bin="gcloud",
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(io.stdout_lines, [])
+        self.assertEqual(io.exec_calls[0][1]["OPENAI_API_KEY"], "from-secret-999")
+        stderr_joined = "\n".join(io.stderr_lines)
+        self.assertIn("OPENAI_API_KEY", stderr_joined)
+        self.assertNotIn("from-secret-999", stderr_joined)
+        self.assertNotIn("from-parent-000", stderr_joined)
+
+    def test_run_rejects_duplicate_keys_across_secrets(self) -> None:
+        def handler(cmd: list[str], inp: bytes | None):
+            return gsec.CommandResult(0, b"SHARED_KEY=val1\n", b"")
+
+        io = FakeIO(cmd_handler=handler)
+        rc = gsec.main(
+            ["run", "coding-ai__mem0__prod__env", "coding-ai__trace__prod__env", "--", "true"],
+            io=io,
+            gcloud_bin="gcloud",
+        )
+        self.assertEqual(rc, 125)
+        self.assertEqual(io.exec_calls, [])
+        self.assertIn("SHARED_KEY", "\n".join(io.stderr_lines))
+
+    def test_run_rejects_missing_required_keys(self) -> None:
+        def handler(cmd: list[str], inp: bytes | None):
+            return gsec.CommandResult(0, b"OPENAI_API_KEY=ok\n", b"")
+
+        io = FakeIO(cmd_handler=handler)
+        rc = gsec.main(
+            ["run", "--require", "OPENAI_API_KEY,JWT_SECRET", "coding-ai__mem0__prod__env", "--", "true"],
+            io=io,
+            gcloud_bin="gcloud",
+        )
+        self.assertEqual(rc, 125)
+        self.assertEqual(io.exec_calls, [])
+        self.assertIn("JWT_SECRET", "\n".join(io.stderr_lines))
+
+    def test_run_rejects_forbidden_keys(self) -> None:
+        for bad_key in ("PATH", "HOME", "IFS", "BASH_ENV", "ENV", "DOCKER_HOST", "COMPOSE_FILE", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PYTHONPATH"):
+            def handler(cmd: list[str], inp: bytes | None, k=bad_key):
+                return gsec.CommandResult(0, f"{k}=malicious\n".encode("utf-8"), b"")
+
+            io = FakeIO(cmd_handler=handler)
+            rc = gsec.main(["run", "coding-ai__mem0__prod__env", "--", "true"], io=io, gcloud_bin="gcloud")
+            self.assertEqual(rc, 125, msg=bad_key)
+            self.assertEqual(io.exec_calls, [], msg=bad_key)
+
+    def test_run_rejects_missing_separator_or_empty_command_or_non_env(self) -> None:
+        io1 = FakeIO()
+        self.assertEqual(gsec.main(["run", "coding-ai__mem0__prod__env"], io=io1, gcloud_bin="gcloud"), 125)
+
+        io2 = FakeIO()
+        self.assertEqual(gsec.main(["run", "coding-ai__mem0__prod__env", "--"], io=io2, gcloud_bin="gcloud"), 125)
+
+        io3 = FakeIO()
+        self.assertEqual(
+            gsec.main(["run", "shared__common__common__cf-token", "--", "true"], io=io3, gcloud_bin="gcloud"),
+            125,
+        )
+
+    def test_run_suppresses_unexpected_exception_traceback(self) -> None:
+        def boom(cmd: list[str], inp: bytes | None):
+            raise RuntimeError("SECRET_LEAK_SHOULD_NOT_APPEAR")
+
+        io = FakeIO(cmd_handler=boom)
+        rc = gsec.main(["run", "coding-ai__mem0__prod__env", "--", "true"], io=io, gcloud_bin="gcloud")
+        self.assertEqual(rc, 125)
+        stderr_joined = "\n".join(io.stderr_lines)
+        self.assertIn("RuntimeError", stderr_joined)
+        self.assertNotIn("SECRET_LEAK_SHOULD_NOT_APPEAR", stderr_joined)
+
+    def test_runtime_io_exec_cmd_error_codes(self) -> None:
+        runtime_io = gsec.RuntimeIO()
+        err_buf = io.StringIO()
+        with mock.patch.object(os, "execvpe", side_effect=FileNotFoundError), mock.patch.object(sys, "stderr", err_buf):
+            self.assertEqual(runtime_io.exec_cmd(["no-such-cmd"], {}), 127)
+        with mock.patch.object(os, "execvpe", side_effect=PermissionError), mock.patch.object(sys, "stderr", err_buf):
+            self.assertEqual(runtime_io.exec_cmd(["denied-cmd"], {}), 126)
 
 
 if __name__ == "__main__":
