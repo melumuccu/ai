@@ -28,7 +28,7 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 
 1. このコマンドの呼び出しを、利用者からの「新規作業ごとに新しいトップレベルスレッドを立ててよい」という明示的な依頼として扱う。
 1. 調査・レビュー・短い試行・アーティファクト作成・実装のいずれの新規作業でも、サブエージェント（ネイティブの subagent ツールを含む）を起動せず、必ず `t3_thread_launch` で新規スレッドを立てる。
-1. 自分で実装や調査・レビューを行わない。t3-pstack の session-start hook があっても `poteto-mode` を自分で進めない。`poteto-mode` は委譲先スレッドに使わせる。
+1. 自分で実装や調査・レビューを行わない。t3-pstack の session-start hook があっても `poteto-mode` を自分で進めない。`poteto-mode` は委譲先スレッドに、スレッド開始直後から入口として使わせる（[child-brief.md](references/child-brief.md) の必須手順）。
 1. 委譲先スレッドの完了を待つために、`sleep` やループ、`t3_thread_read` の繰り返し呼び出しで待機しない。委譲先からの `t3_thread_send` による完了報告を待つか、利用者から状況を聞かれたときに `t3_thread_read` で確認する。
 1. 既存スレッドの状況確認は `t3_thread_read`、スレッド間の連絡・引き継ぎは `t3_thread_send`、完了スレッドの整理は `t3_thread_organize` を使う。
 1. 他スレッドに触れるときは、ツールが返す `link` をそのまま書く。
