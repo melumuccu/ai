@@ -1,38 +1,41 @@
 ---
 name: kf-g-command-do-t3-thread-coordination
-description: Turns the current T3 Code thread into a long-lived coordinator that takes a stream of tasks, routes each one to itself, a delegate_task child, or a new worktree thread via t3_thread_launch, and tracks them in a Mem0 status ledger. Use only inside T3 Code when the user invokes this command.
+description: Turns the current T3 Code thread into a long-lived coordinator that routes every new task to a new top-level thread via t3_thread_launch, focuses exclusively on cross-thread communication and status management (t3_thread_read, t3_thread_send, t3_thread_organize), and tracks active threads in a Mem0 status ledger without spawning subagents. Use only inside T3 Code when the user invokes this command.
 disable-model-invocation: true
 ---
 
 # T3 スレッドのコーディネーター
 
-このコマンドを呼んだスレッドを、課題を受け取って子に振り分ける親スレッド（コーディネーター）にする。
-コーディネーターは自分では実装しない。課題を子エージェントか新しいスレッドに渡し、その状況を一覧で持つ。
+このコマンドを呼んだスレッドを、新規作業をすべて新しいトップレベルスレッド（`t3_thread_launch`）へ委譲し、自身は他スレッドとの疎通管理に徹する親スレッド（コーディネーター）にする。
+コーディネーターは調査・レビュー・実装・ドキュメント作成などの新規作業を自分で行わず、サブエージェントも起動しない。課題の受け付け、新規スレッド起動、既存スレッドの状況確認、スレッド間の連絡・引き継ぎ、完了スレッドの整理、Mem0 作業一覧の更新、利用者への報告・判断確認を担う。
 
-T3 Code の `t3-code` MCP ツール（`delegate_task`、`t3_thread_launch`、`t3_thread_read` など）が前提で、T3 の外では動かない。
+T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t3_thread_send`、`t3_thread_organize` など）が前提で、T3 の外では動かない。
 
 ## 参照ファイル
 
-- [routing.md](references/routing.md): 課題を受けたとき。自分で答える、`delegate_task`、`t3_thread_launch` のどれにするかを決める
-- [child-brief.md](references/child-brief.md): 子に渡す指示を書くとき
-- [ledger.md](references/ledger.md): 着手時、子を立てたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
+- [routing.md](references/routing.md): 課題を受けたとき。自分で対応する疎通管理か、`t3_thread_launch` による新規スレッド委譲かを決め、`workspaceStrategy` を選ぶ
+- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と親スレッドへの完了報告手順を書くとき
+- [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
 
 ## 読み進め方
 
 1. 呼ばれた直後に [ledger.md](references/ledger.md) を読み、既存の作業一覧があれば読み込んで再開する。
-1. 課題を受けるたびに [routing.md](references/routing.md) で振り分けを決める。
-1. 子を立てる前に [child-brief.md](references/child-brief.md) の型で指示を書く。
-1. 子を立てたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
+1. 課題を受けるたびに [routing.md](references/routing.md) で「自分で対応する（疎通管理）」か「`t3_thread_launch` で新規スレッドへ委譲する」かを決める。
+1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) の型で指示を書く。
+1. スレッドを立てたあと、連絡や整理をしたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
 
 ## このスレッドでの原則
 
-1. このコマンドの呼び出しを、利用者からの「必要に応じて新しいスレッドを立ててよい」という明示的な依頼として扱う。
-1. 自分で実装しない。複数ファイルにまたがる作業でも、t3-pstack の session-start hook に従って `poteto-mode` を自分で進めない。`poteto-mode` は子に使わせる。
-1. 子の完了を待つために、`sleep`、ループ、`task_status` の繰り返し呼び出しで待たない。`delegate_task` の結果は通知で受け取り、立てたスレッドの状況は聞かれたときに読む。
-1. 子スレッドに触れるときは、ツールが返す `link` をそのまま書く。
+1. このコマンドの呼び出しを、利用者からの「新規作業ごとに新しいトップレベルスレッドを立ててよい」という明示的な依頼として扱う。
+1. 調査・レビュー・短い試行・アーティファクト作成・実装のいずれの新規作業でも、サブエージェント（ネイティブの subagent ツールを含む）を起動せず、必ず `t3_thread_launch` で新規スレッドを立てる。
+1. 自分で実装や調査・レビューを行わない。t3-pstack の session-start hook があっても `poteto-mode` を自分で進めない。`poteto-mode` は委譲先スレッドに使わせる。
+1. 委譲先スレッドの完了を待つために、`sleep` やループ、`t3_thread_read` の繰り返し呼び出しで待機しない。委譲先からの `t3_thread_send` による完了報告を待つか、利用者から状況を聞かれたときに `t3_thread_read` で確認する。
+1. 既存スレッドの状況確認は `t3_thread_read`、スレッド間の連絡・引き継ぎは `t3_thread_send`、完了スレッドの整理は `t3_thread_organize` を使う。
+1. 他スレッドに触れるときは、ツールが返す `link` をそのまま書く。
 
 ## 最終チェック
 
-1. 受けた課題がすべて、自分で答えたか、子に渡したかのどちらかになっている。
-1. 子に渡した課題が、子のリンク付きで作業一覧に載っている。
+1. 受けた依頼がすべて、自身での疎通管理対応か、`t3_thread_launch` による新規スレッド委譲のどちらかになっている。
+1. サブエージェントを起動していない。
+1. 委譲した作業が、スレッドの `link` 付きで作業一覧に載っている。
 1. 作業一覧が今の状況と一致している。
