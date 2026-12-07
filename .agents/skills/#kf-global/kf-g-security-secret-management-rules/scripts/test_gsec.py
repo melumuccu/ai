@@ -416,11 +416,26 @@ class EnvDecodePropertyTests(unittest.TestCase):
             "日本語の値 $100 'テスト'",
             "   leading and trailing   ",
             "===equals===",
+            "abc\n",
+            "has\vvertical\fform\x1csep\x85nel\u2028ls\u2029ps",
         ]
         for idx, val in enumerate(samples):
             doc = f"KEY_{idx}={gsec.format_env_value(val)}\n"
             decoded = gsec.decode_env_document(doc, secret_name="app__mod__prod__env")
             self.assertEqual(decoded[f"KEY_{idx}"], val, msg=f"roundtrip failed for sample {idx}: {val!r}")
+
+    def test_decode_export_crlf_and_empty_values(self) -> None:
+        doc = "export FIRST=ok\r\nSECOND=\r\nexport THIRD=\r\n"
+        decoded = gsec.decode_env_document(doc, secret_name="app__mod__prod__env")
+        self.assertEqual(decoded, {"FIRST": "ok", "SECOND": "", "THIRD": ""})
+
+    def test_decode_and_extract_never_leak_pem_base64_fragment(self) -> None:
+        base64_frag = "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAx"
+        pem_doc = f"PK=-----BEGIN\n{base64_frag}==\n"
+        with self.assertRaises(gsec.GsecError) as ctx:
+            gsec.decode_env_document(pem_doc, secret_name="app__mod__prod__env")
+        self.assertNotIn(base64_frag, str(ctx.exception))
+        self.assertEqual(gsec.extract_env_keys(pem_doc), ["PK"])
 
     def test_decode_rejects_invalid_syntax_without_leaking_values(self) -> None:
         secret_sentinel = "SENSITIVE_TOKEN_XYZ987"
@@ -529,22 +544,45 @@ class RunSubcommandTests(unittest.TestCase):
         self.assertEqual(io.exec_calls, [])
         self.assertIn("SHARED_KEY", "\n".join(io.stderr_lines))
 
-    def test_run_rejects_missing_required_keys(self) -> None:
+    def test_run_rejects_missing_or_empty_required_keys(self) -> None:
         def handler(cmd: list[str], inp: bytes | None):
-            return gsec.CommandResult(0, b"OPENAI_API_KEY=ok\n", b"")
+            return gsec.CommandResult(0, b"OPENAI_API_KEY=ok\nEMPTY_KEY=\n", b"")
 
         io = FakeIO(cmd_handler=handler)
         rc = gsec.main(
-            ["run", "--require", "OPENAI_API_KEY,JWT_SECRET", "coding-ai__mem0__prod__env", "--", "true"],
+            ["run", "--require", "OPENAI_API_KEY,JWT_SECRET,EMPTY_KEY", "coding-ai__mem0__prod__env", "--", "true"],
             io=io,
             gcloud_bin="gcloud",
         )
         self.assertEqual(rc, 125)
         self.assertEqual(io.exec_calls, [])
-        self.assertIn("JWT_SECRET", "\n".join(io.stderr_lines))
+        stderr_joined = "\n".join(io.stderr_lines)
+        self.assertIn("JWT_SECRET", stderr_joined)
+        self.assertIn("EMPTY_KEY", stderr_joined)
 
     def test_run_rejects_forbidden_keys(self) -> None:
-        for bad_key in ("PATH", "HOME", "IFS", "BASH_ENV", "ENV", "DOCKER_HOST", "COMPOSE_FILE", "DYLD_INSERT_LIBRARIES", "LD_PRELOAD", "PYTHONPATH"):
+        for bad_key in (
+            "PATH",
+            "HOME",
+            "IFS",
+            "BASH_ENV",
+            "ENV",
+            "SHELL",
+            "SHELLOPTS",
+            "PS4",
+            "NODE_OPTIONS",
+            "DOCKER_HOST",
+            "COMPOSE_FILE",
+            "DYLD_INSERT_LIBRARIES",
+            "LD_PRELOAD",
+            "PYTHONPATH",
+            "GIT_SSH_COMMAND",
+            "GSEC_PROJECT",
+            "CLOUDSDK_CORE_PROJECT",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "HTTPS_PROXY",
+            "MISE_ENV",
+        ):
             def handler(cmd: list[str], inp: bytes | None, k=bad_key):
                 return gsec.CommandResult(0, f"{k}=malicious\n".encode("utf-8"), b"")
 
@@ -552,6 +590,31 @@ class RunSubcommandTests(unittest.TestCase):
             rc = gsec.main(["run", "coding-ai__mem0__prod__env", "--", "true"], io=io, gcloud_bin="gcloud")
             self.assertEqual(rc, 125, msg=bad_key)
             self.assertEqual(io.exec_calls, [], msg=bad_key)
+
+    def test_run_handles_project_flag_second_separator_and_argparse_errors(self) -> None:
+        def handler(cmd: list[str], inp: bytes | None):
+            return gsec.CommandResult(0, b"TOKEN=abc\n", b"")
+
+        io1 = FakeIO(env={}, cmd_handler=handler)
+        rc1 = gsec.main(
+            ["-P", "custom-proj", "run", "coding-ai__mem0__prod__env", "--", "cmd", "--", "--flag"],
+            io=io1,
+            gcloud_bin="gcloud",
+        )
+        self.assertEqual(rc1, 0)
+        self.assertEqual(io1.exec_calls[0][0], ["cmd", "--", "--flag"])
+        self.assertIn("--project=custom-proj", io1.commands[0][0])
+
+        io2 = FakeIO()
+        err_buf = io.StringIO()
+        with mock.patch.object(sys, "stderr", err_buf):
+            rc2 = gsec.main(["run", "--unknown-flag", "coding-ai__mem0__prod__env", "--", "true"], io=io2, gcloud_bin="gcloud")
+        self.assertEqual(rc2, 125)
+
+        io3 = FakeIO()
+        with mock.patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            gsec.main(["--proj", "p", "run", "coding-ai__mem0__prod__env", "--", "true"], io=io3, gcloud_bin="gcloud")
+        self.assertNotEqual(ctx.exception.code, 0)
 
     def test_run_rejects_missing_separator_or_empty_command_or_non_env(self) -> None:
         io1 = FakeIO()
@@ -582,8 +645,12 @@ class RunSubcommandTests(unittest.TestCase):
         err_buf = io.StringIO()
         with mock.patch.object(os, "execvpe", side_effect=FileNotFoundError), mock.patch.object(sys, "stderr", err_buf):
             self.assertEqual(runtime_io.exec_cmd(["no-such-cmd"], {}), 127)
+        with mock.patch.object(os, "execvpe", side_effect=NotADirectoryError), mock.patch.object(sys, "stderr", err_buf):
+            self.assertEqual(runtime_io.exec_cmd(["bad-dir/cmd"], {}), 127)
         with mock.patch.object(os, "execvpe", side_effect=PermissionError), mock.patch.object(sys, "stderr", err_buf):
             self.assertEqual(runtime_io.exec_cmd(["denied-cmd"], {}), 126)
+        with mock.patch.object(os, "execvpe", side_effect=OSError(8, "Exec format error")), mock.patch.object(sys, "stderr", err_buf):
+            self.assertEqual(runtime_io.exec_cmd(["bad-bin"], {}), 126)
 
 
 if __name__ == "__main__":

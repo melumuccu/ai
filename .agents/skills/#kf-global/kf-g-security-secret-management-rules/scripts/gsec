@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import getpass
 import json
 import os
@@ -25,11 +26,46 @@ MAX_PAYLOAD_BYTES = 65536
 ALLOWED_ENVS = ("prod", "stg", "dev", "common")
 SEGMENT_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-SIMPLE_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+$")
+SIMPLE_VALUE_RE = re.compile(r"^[A-Za-z0-9_./:@+-]+\Z")
 KV_LINE_RE = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$")
 WRANGLER_CONFIG_NAMES = ("wrangler.toml", "wrangler.jsonc", "wrangler.json")
-FORBIDDEN_RUN_KEYS = frozenset({"PATH", "HOME", "IFS", "BASH_ENV", "ENV"})
-FORBIDDEN_RUN_KEY_PREFIXES = ("DOCKER_", "COMPOSE_", "DYLD_", "LD_", "PYTHON")
+FORBIDDEN_RUN_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "IFS",
+        "BASH_ENV",
+        "ENV",
+        "SHELL",
+        "SHELLOPTS",
+        "BASHOPTS",
+        "PS4",
+        "PROMPT_COMMAND",
+        "NODE_OPTIONS",
+        "PERL5OPT",
+        "PERL5LIB",
+        "RUBYOPT",
+        "RUBYLIB",
+        "JAVA_TOOL_OPTIONS",
+        "TMPDIR",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "SSL_CERT_FILE",
+    }
+)
+FORBIDDEN_RUN_KEY_PREFIXES = (
+    "DOCKER_",
+    "COMPOSE_",
+    "DYLD_",
+    "LD_",
+    "PYTHON",
+    "GIT_",
+    "SSH_",
+    "GSEC_",
+    "CLOUDSDK_",
+    "MISE_",
+)
 DOUBLE_QUOTE_ESCAPES = {
     "\\": "\\",
     '"': '"',
@@ -209,10 +245,20 @@ def _is_quote_closed(rhs: str, quote: str) -> bool:
     return False
 
 
+def _split_env_lines(text: str) -> list[str]:
+    if not text:
+        return []
+    if text.endswith("\r\n"):
+        text = text[:-2]
+    elif text.endswith("\n"):
+        text = text[:-1]
+    return re.split(r"\r?\n", text)
+
+
 def parse_env_document(text: str) -> list[EnvEntry]:
     if not text:
         return []
-    lines = text.splitlines()
+    lines = _split_env_lines(text)
     entries: list[EnvEntry] = []
     idx = 0
     while idx < len(lines):
@@ -312,7 +358,7 @@ def extract_env_keys(text: str) -> list[str]:
     seen: set[str] = set()
     keys: list[str] = []
     for entry in parse_env_document(text):
-        if entry.kind == "kv" and entry.key and entry.key not in seen:
+        if entry.kind == "kv" and entry.key and ENV_KEY_RE.match(entry.key) and entry.key not in seen:
             seen.add(entry.key)
             keys.append(entry.key)
     return keys
@@ -342,7 +388,7 @@ def _decode_single_quoted(
             trailing = cur[close_pos + 1 :]
             if trailing.strip():
                 raise GsecError(
-                    f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                    f"シークレット '{secret_name}' の {start_line_no} 行目: "
                     "閉じシングルクォートの後ろに不正な文字があります。"
                 )
             parts.append(cur[:close_pos])
@@ -351,7 +397,7 @@ def _decode_single_quoted(
         idx += 1
         if idx >= len(lines):
             raise GsecError(
-                f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                f"シークレット '{secret_name}' の {start_line_no} 行目: "
                 "シングルクォートが閉じていません。"
             )
         cur = lines[idx]
@@ -376,13 +422,13 @@ def _decode_double_quoted(
             if ch == "\\":
                 if pos + 1 >= len(cur):
                     raise GsecError(
-                        f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                        f"シークレット '{secret_name}' の {start_line_no} 行目: "
                         "ダブルクォート内に未完了のエスケープがあります。"
                     )
                 nxt = cur[pos + 1]
                 if nxt not in DOUBLE_QUOTE_ESCAPES:
                     raise GsecError(
-                        f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                        f"シークレット '{secret_name}' の {start_line_no} 行目: "
                         "ダブルクォート内に未対応のエスケープがあります。"
                     )
                 buf.append(DOUBLE_QUOTE_ESCAPES[nxt])
@@ -392,7 +438,7 @@ def _decode_double_quoted(
                 trailing = cur[pos + 1 :]
                 if trailing.strip():
                     raise GsecError(
-                        f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                        f"シークレット '{secret_name}' の {start_line_no} 行目: "
                         "閉じダブルクォートの後ろに不正な文字があります。"
                     )
                 return "".join(buf), idx + 1
@@ -401,7 +447,7 @@ def _decode_double_quoted(
         idx += 1
         if idx >= len(lines):
             raise GsecError(
-                f"シークレット '{secret_name}' の {start_line_no} 行目（キー '{key}'）: "
+                f"シークレット '{secret_name}' の {start_line_no} 行目: "
                 "ダブルクォートが閉じていません。"
             )
         buf.append("\n")
@@ -411,7 +457,7 @@ def _decode_double_quoted(
 def decode_env_document(text: str, *, secret_name: str = "<secret>") -> dict[str, str]:
     if not text:
         return {}
-    lines = text.splitlines()
+    lines = _split_env_lines(text)
     result: dict[str, str] = {}
     idx = 0
     while idx < len(lines):
@@ -429,7 +475,7 @@ def decode_env_document(text: str, *, secret_name: str = "<secret>") -> dict[str
         key = match.group(1)
         if not ENV_KEY_RE.match(key):
             raise GsecError(
-                f"シークレット '{secret_name}' の {line_no} 行目（キー '{key}'）: "
+                f"シークレット '{secret_name}' の {line_no} 行目: "
                 "キー名は UPPER_SNAKE_CASE のみ許可されます。"
             )
         if key in result:
@@ -454,7 +500,7 @@ def decode_env_document(text: str, *, secret_name: str = "<secret>") -> dict[str
 
         if not SIMPLE_VALUE_RE.match(rhs):
             raise GsecError(
-                f"シークレット '{secret_name}' の {line_no} 行目（キー '{key}'）: "
+                f"シークレット '{secret_name}' の {line_no} 行目: "
                 "クォートなしの値に許可されていない文字が含まれています。"
             )
         result[key] = rhs
@@ -540,11 +586,15 @@ class RuntimeIO:
     def exec_cmd(self, argv: Sequence[str], env: Mapping[str, str]) -> int:
         try:
             os.execvpe(argv[0], list(argv), dict(env))
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             self.err(f"エラー: コマンドが見つかりません: {argv[0]}")
             return 127
         except PermissionError:
             self.err(f"エラー: コマンドを実行できません: {argv[0]}")
+            return 126
+        except OSError as exc:
+            err_name = errno.errorcode.get(exc.errno, type(exc).__name__) if exc.errno else type(exc).__name__
+            self.err(f"エラー: コマンドの起動に失敗しました: {argv[0]} ({err_name})")
             return 126
         return 125
 
@@ -1005,9 +1055,9 @@ def cmd_run(args: argparse.Namespace, client: GcloudClient, io: RuntimeIO) -> in
             merged_secrets[key] = value
             key_source[key] = parsed.raw
 
-    missing = [k for k in required_keys if k not in merged_secrets]
+    missing = [k for k in required_keys if not merged_secrets.get(k)]
     if missing:
-        raise GsecError(f"必須キーが不足しています: {', '.join(missing)}")
+        raise GsecError(f"必須キーが不足しているか空です: {', '.join(missing)}")
 
     child_env = dict(io.env)
     overridden: list[str] = []
@@ -1026,6 +1076,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="gsec",
         description="GCP Secret Manager 安全操作ラッパー（Vault 専用・メモリ上処理）",
+        allow_abbrev=False,
     )
     parser.add_argument(
         "-P",
