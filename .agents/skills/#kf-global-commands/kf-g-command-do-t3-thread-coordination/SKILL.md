@@ -14,14 +14,14 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 ## 参照ファイル
 
 - [routing.md](references/routing.md): 課題を受けたとき。自分で対応する疎通管理か、`t3_thread_launch` による新規スレッド委譲かを決め、`workspaceStrategy` を選ぶ
-- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と親スレッドへの完了報告手順を書くとき
+- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と親スレッドへの完了報告手順を書くとき。dashboard から pstack 独自ロールのモデル指定を読んで埋め込む
 - [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
 
 ## 読み進め方
 
 1. 呼ばれた直後に [ledger.md](references/ledger.md) を読み、既存の作業一覧があれば読み込んで再開する。
 1. 課題を受けるたびに [routing.md](references/routing.md) で「自分で対応する（疎通管理）」か「`t3_thread_launch` で新規スレッドへ委譲する」かを決める。
-1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) の型で指示を書く。
+1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) に沿って dashboard から pstack 独自ロールの設定を読み、その型で指示を書く。
 1. スレッドを立てたあと、連絡や整理をしたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
 
 ## このスレッドでの原則
@@ -37,5 +37,6 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 
 1. 受けた依頼がすべて、自身での疎通管理対応か、`t3_thread_launch` による新規スレッド委譲のどちらかになっている。
 1. サブエージェントを起動していない。
+1. 委譲指示に、dashboard で `explicit` の pstack 独自ロールがあればそのモデル指定が入っている。
 1. 委譲した作業が、スレッドの `link` 付きで作業一覧に載っている。
 1. 作業一覧が今の状況と一致している。
