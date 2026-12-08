@@ -33,7 +33,7 @@ SKILL.md は次の場所にある。見つからなければ `find ~/.claude/plu
 
 ## pstack 独自ロールのモデル指定
 
-`models.md` にない pstack 独自ロール（`research`、`artifact`）のモデルは、coding-ai dashboard が持つ。`t3_thread_launch` の直前に毎回読み、指示へ埋め込む。
+`models.md` にない pstack 独自ロール（`research`、`design`、`artifact`）のモデルは、coding-ai dashboard が持つ。`t3_thread_launch` の直前に毎回読み、指示へ埋め込む。
 
 1. 次を実行し、応答の `effective.pstack` を読む。
 
@@ -42,8 +42,8 @@ SKILL.md は次の場所にある。見つからなければ `find ~/.claude/plu
    ```
 
 1. 各ロールの値は `{ "mode": "inherit-parent" }` か `{ "mode": "explicit", "providerInstanceId": "...", "model": "...", "options": { "<optionId>": <値> } }`。
-1. dashboard に届かない、`effective.pstack` がない、または両ロールとも `inherit-parent` のときは、次の節を入れずにそのままスレッドを立てる。dashboard の停止で起動を止めない。
-1. どちらかのロールが `explicit` のときは、次の節を「最初に行うこと（必須）」の直後に入れる。`<...>` は dashboard の値で置き換え、`options` は JSON のまま書く。
+1. dashboard に届かない、`effective.pstack` がない、または全ロールが `inherit-parent` のときは、次の節を入れずにそのままスレッドを立てる。dashboard の停止で起動を止めない。
+1. いずれかのロールが `explicit` のときは、次の節を「最初に行うこと（必須）」の直後に入れる。`<...>` は dashboard の値で置き換え、`options` は JSON のまま書く。
 1. `inherit-parent` のロールの行は省く。
 
 ```markdown
@@ -51,6 +51,7 @@ SKILL.md は次の場所にある。見つからなければ `find ~/.claude/plu
 `models.md` にないタスクを `delegate_task` で任せるときは、`target` を省略せず次の値を指定する。
 
 1. 調査（`role: "research"`）: `target` に `providerInstanceId: "<providerInstanceId>"`、`model: "<model>"`、`options: <options>` を指定する。
+1. 設計（`role: "design"`）: `target` に `providerInstanceId: "<providerInstanceId>"`、`model: "<model>"`、`options: <options>` を指定する。
 1. アーティファクト作成: `target` に `providerInstanceId: "<providerInstanceId>"`、`model: "<model>"`、`options: <options>` を指定する。このスレッド自身は HTML アーティファクトを直接書かない。作成は必ずこの `target` の `delegate_task` に任せる。
 ```
 
