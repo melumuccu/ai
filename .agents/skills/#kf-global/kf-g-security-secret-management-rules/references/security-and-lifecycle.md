@@ -26,6 +26,7 @@
 
 ### ローカル展開ファイルの保護
 
+1. 実値ファイルのローカル展開は最後の手段にし、まず [local-credentials.md](local-credentials.md) の鍵レス認証・メモリ注入・Keychain を検討する
 1. ローカルへ展開する `.env` / `.env.local` / `.dev.vars` 等の実値ファイルは、必ず `.gitignore` へ登録する
 1. リポジトリへコミットする環境変数ファイルは `.env.example` およびダミー値のみの `.env.test` に限定する
 1. pre-commit および CI のシークレットスキャン（gitleaks 等）を有効化する
@@ -60,6 +61,7 @@ Cloudflare 等への一括反映は「追加・上書き」のみで動作する
 
 1. IAM が個別シークレット単位の `roles/secretmanager.secretAccessor` のみになっているか
 1. 認証が SA JSON キーではなく OIDC 鍵レス連携であり、属性条件で `repository_owner` 等が制限されているか
+1. 開発用の Mac に SA JSON キーや平文の秘密ファイルが置かれていないか（[local-credentials.md](local-credentials.md)）
 1. Secret Manager 取得がデプロイ時・コンテナ起動時・明示同期のみに限定されているか
 1. `.gitignore` に `.env` / `.dev.vars` 等の実値ファイルが漏れなく登録されているか
 1. `.env.example` と平文設定の間で非機密値の混在やキー重複が起きていないか

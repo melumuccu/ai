@@ -16,7 +16,7 @@
 | --- | --- | --- |
 | 最推奨 | DevContainer / Docker / 専用 OS ユーザーによるサンドボックス隔離 | `.env*`・`.dev.vars*` に加え、**`~/.config/gcloud`（GCP 認証情報）をマウント・許可対象から完全に除外する** |
 | 次点 | エージェント側の無視・拒否ルール（`.cursorignore`、`permissions.deny` 等） | 実値ファイルの読取と `gcloud secrets` / `env` / `printenv` 等の実行を拒否設定へ登録し、シェル実行を承認制にする |
-| オプション | ディスク非永続化 | 作業ディレクトリへ実値ファイルを常駐させず、人間が実機確認するときのみ一時注入する |
+| 併用必須 | ディスク非永続化 | 作業ディレクトリへ実値ファイルを常駐させず、`gsec run` で実行時にメモリ注入する。置き場の優先順は [local-credentials.md](local-credentials.md) に従う |
 
 実値ファイルだけを隠しても `gcloud` 認証が通れば Secret Manager から直接取得できるため、`~/.config/gcloud` の遮断を必須とする。
 
