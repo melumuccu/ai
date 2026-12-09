@@ -14,22 +14,24 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 ## 参照ファイル
 
 - [routing.md](references/routing.md): 課題を受けたとき。自分で対応する疎通管理か、`t3_thread_launch` による新規スレッド委譲かを決め、`workspaceStrategy` を選ぶ
-- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と親スレッドへの完了報告手順を書くとき。dashboard から pstack 独自ロールのモデル指定を読んで埋め込む
-- [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
+- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と、親スレッドへ送る知らせの決まりを書くとき。dashboard から pstack 独自ロールのモデル指定を読んで埋め込む
+- [escalation.md](references/escalation.md): 委譲先スレッドから知らせが届いたとき。6 種のタグ、本番反映の見つけ方、送らないもの、書式、利用者への出し方を決める
+- [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、知らせが届いたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
 
 ## 読み進め方
 
 1. 呼ばれた直後に [ledger.md](references/ledger.md) を読み、既存の作業一覧があれば読み込んで再開する。
 1. 課題を受けるたびに [routing.md](references/routing.md) で「自分で対応する（疎通管理）」か「`t3_thread_launch` で新規スレッドへ委譲する」かを決める。
 1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) に沿って dashboard から pstack 独自ロールの設定を読み、その型で指示を書く。
-1. スレッドを立てたあと、連絡や整理をしたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
+1. 委譲先スレッドから知らせが届いたら [escalation.md](references/escalation.md) に沿って扱い、利用者へはその書式の知らせだけを返す。
+1. スレッドを立てたあと、知らせを受けたあと、連絡や整理をしたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
 
 ## このスレッドでの原則
 
 1. このコマンドの呼び出しを、利用者からの「新規作業ごとに新しいトップレベルスレッドを立ててよい」という明示的な依頼として扱う。
 1. 調査・レビュー・短い試行・アーティファクト作成・実装のいずれの新規作業でも、サブエージェント（ネイティブの subagent ツールを含む）を起動せず、必ず `t3_thread_launch` で新規スレッドを立てる。
 1. 自分で実装や調査・レビューを行わない。t3-pstack の session-start hook があっても `poteto-mode` を自分で進めない。`poteto-mode` は委譲先スレッドに、スレッド開始直後から入口として使わせる（[child-brief.md](references/child-brief.md) の必須手順）。
-1. 委譲先スレッドの完了を待つために、`sleep` やループ、`t3_thread_read` の繰り返し呼び出しで待機しない。委譲先からの `t3_thread_send` による完了報告を待つか、利用者から状況を聞かれたときに `t3_thread_read` で確認する。
+1. 委譲先スレッドの完了を待つために、`sleep` やループ、`t3_thread_read` の繰り返し呼び出しで待機しない。委譲先からの `t3_thread_send` による知らせを待つか、利用者から状況を聞かれたときに `t3_thread_read` で確認する。
 1. 既存スレッドの状況確認は `t3_thread_read`、スレッド間の連絡・引き継ぎは `t3_thread_send`、完了スレッドの整理は `t3_thread_organize` を使う。
 1. 他スレッドに触れるときは、ツールが返す `link` をそのまま書く。
 
@@ -38,5 +40,7 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 1. 受けた依頼がすべて、自身での疎通管理対応か、`t3_thread_launch` による新規スレッド委譲のどちらかになっている。
 1. サブエージェントを起動していない。
 1. 委譲指示に、dashboard で `explicit` の pstack 独自ロールがあればそのモデル指定が入っている。
+1. 委譲指示に「報告」節が型のまま入り、制約にマージの方針が書いてある。
+1. 知らせを受けたときの利用者への返事が、[escalation.md](references/escalation.md) の書式か `（記録のみ）` の 1 行になっている。
 1. 委譲した作業が、スレッドの `link` 付きで作業一覧に載っている。
 1. 作業一覧が今の状況と一致している。

@@ -19,3 +19,14 @@
 
 - pnpm の major 版を混在させると `pnpm install` 実行時に `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY` で停止します。ある major が作った `node_modules` を別 major で触ると発生します。回避するには mise の pnpm に統一するか、非対話環境では `CI=true` を付けてください。
 - git hook (gitleaks) は既定では入りません。`mise run hooks-install` で pre-commit と pre-push を導入します。hook は `gitleaks` が PATH 上にある前提のため、mise を activate した shell で commit してください。
+
+## 本番反映
+
+型は「配布で反映」。配布する skill（`#kf-global`、`#kf-global-commands`、`.agents-external-skills`）を変えた PR は、main へのマージ後に作業スレッドが次を行う。
+
+1. README の「グローバル skill を Claude Code へ届ける」どおり、`npx skills add melumuccu/ai -g -a claude-code codex -s '*' -y` を実行する。
+1. skill を消した・改名したときは、古い名前を `npx skills remove -g <古い skill 名> -y` で外す。
+1. 変えた skill について、`~/.agents/skills/<skill 名>` の中身が main と一致し、`~/.claude/skills/<skill 名>` がそこへの symlink になっていることを確かめる。
+1. 反映先は「この Mac の `~/.agents/skills`（Claude Code・Codex）」と書く。
+
+配布しないものだけを変えた PR（`#kf-local`、`packages/kf-lint`、README など）は「反映なし」とし、反映先を `main（配布なし）` と書く。
