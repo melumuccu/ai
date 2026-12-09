@@ -23,7 +23,7 @@ disable-model-invocation: true
 
 - [address-book.md](references/address-book.md): 呼ばれた直後と、オーケストレーターを立てたとき。Mem0 の住所録（repo → オーケストレーター）を読み書きする
 - [directive.md](references/directive.md): 利用者から指示を受けたとき。repo を決め、オーケストレーターへ渡す。いなければ立てる
-- [inbox.md](references/inbox.md): ほかのスレッドからメッセージが届いたとき。知らせを 1 件ずつ短く見せる
+- [inbox.md](references/inbox.md): ほかのスレッドからメッセージが届いたとき。知らせを Markdown の書式で 1 件ずつ見せ、古い書式なら整えてから見せる
 - [status.md](references/status.md): 「状況は？」と聞かれたとき。作業一覧と作業スレッドの中身から表で答える
 
 ## 読み進め方
