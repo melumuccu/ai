@@ -126,5 +126,5 @@ python3 ~/projects/coding-ai/viewer/scripts/archive.py <ファイル名> [<フ�
 - 1 文が長すぎないか（3 行以上の塊になった段落がないか）
 - Bullet list・Num list・表を使って、ひと目でスキャンできる形になっているか
 - HTML 形式の場合、[references/design-tokens.md](references/design-tokens.md) の共通デザイントークン（配色・タイポグラフィ・余白・レスポンシブ基準）に沿っているか
-- 認証・秘密や鍵の置き場・権限などセキュリティが絡む資料は、人へ出す前に `kf-g-security-independent-audit-rules` の別エージェント監査と指摘の改善を済ませ、監査の結果を載せたか
+- 認証・秘密や鍵の置き場・権限などセキュリティが絡む資料は、人へ出す前に `kf-g-security-independent-audit-rules` の別エージェント監査と指摘の改善を済ませ、監査の結果を載せたか（この「監査」欄は `kf-g-artifacts-sanitize` を当てても残す）
 - 必要に応じて `kf-g-artifacts-sanitize` も適用し、会話のやり取りや制作過程のメモが紛れ込んでいないか

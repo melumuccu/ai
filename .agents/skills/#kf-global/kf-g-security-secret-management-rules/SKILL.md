@@ -1,6 +1,6 @@
 ---
 name: kf-g-security-secret-management-rules
-description: Use this skill when designing, reviewing, or updating environment variables and secrets for personal projects with GCP Secret Manager. Apply it when setting up a bundled .env vault, naming and labeling secrets, configuring least-privilege IAM/OIDC access, isolating AI agents from real values, handing off human-side wrapper commands and responding to secret exposure, or deciding where credentials live on a local Mac (never recommend plaintext secrets or service account key files on disk; prefer keyless auth, in-memory injection, or Keychain).
+description: Use this skill when designing, reviewing, or updating environment variables, secrets, or credentials stored on a local Mac for personal projects, centered on GCP Secret Manager. Apply it when setting up a bundled .env vault, naming and labeling secrets, configuring least-privilege IAM/OIDC access, isolating AI agents from real values, handing off human-side wrapper commands and responding to secret exposure, or deciding where credentials live on a local Mac (never recommend plaintext secrets or service account key files on disk; prefer keyless auth, in-memory injection, or Keychain).
 ---
 
 # 環境変数・シークレット管理ルール

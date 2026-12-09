@@ -15,7 +15,7 @@
 | 優先度 | 隔離方式 | 必須構成 |
 | --- | --- | --- |
 | 最推奨 | DevContainer / Docker / 専用 OS ユーザーによるサンドボックス隔離 | `.env*`・`.dev.vars*` に加え、**`~/.config/gcloud`（GCP 認証情報）をマウント・許可対象から完全に除外する** |
-| 次点 | エージェント側の無視・拒否ルール（`.cursorignore`、`permissions.deny` 等） | 実値ファイルの読取と `gcloud secrets` / `env` / `printenv` 等の実行を拒否設定へ登録し、シェル実行を承認制にする |
+| 次点 | エージェント側の無視・拒否ルール（`.cursorignore`、`permissions.deny` 等） | 実値ファイルの読取と `gcloud secrets` / `env` / `printenv` / `security find-generic-password` / `op` / `gsec` 等の実行を拒否設定へ登録し、シェル実行を承認制にする |
 | 併用必須 | ディスク非永続化 | 作業ディレクトリへ実値ファイルを常駐させず、`gsec run` で実行時にメモリ注入する。置き場の優先順は [local-credentials.md](local-credentials.md) に従う |
 
 実値ファイルだけを隠しても `gcloud` 認証が通れば Secret Manager から直接取得できるため、`~/.config/gcloud` の遮断を必須とする。
@@ -52,7 +52,7 @@ AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さ�
 | `gsec set <secret> <KEY> [-p\|--prompt] [--pull]` | `.env` まとめシークレット（`purpose=env`）の指定キーのみ安全マージして新バージョン登録 |
 | `gsec set-raw <secret> [-p\|--prompt]` | 単独トークン型（`purpose!=env`）を単独値として登録・更新 |
 | `gsec unset <secret> <KEY>` | `.env` シークレットから指定キーを削除し、反映先の残留削除リマインドを表示 |
-| `gsec pull <secret> [path]` | `dev` 環境の `.env` をローカル（`.dev.vars` / `.env`、権限 `0600`）へ展開 |
+| `gsec pull <secret> [path]` | `dev` 環境の `.env` をローカル（`.dev.vars` / `.env`、権限 `0600`）へ展開。ツールが環境変数を読めず `gsec run` を使えないときだけ使い、作業後に消す |
 | `gsec destroy-old <secret>` | 最新有効版以外の `ENABLED` / `DISABLED` バージョンを確認のうえ一括破棄（Destroy） |
 | `gsec list [--app ... --module ... --env ...]` | ラベル絞り込みでシークレット一覧を表示（実値は非表示） |
 | `gsec keys <secret>` | `.env` シークレットの登録済みキー名のみ表示（実値は非表示） |
@@ -77,7 +77,7 @@ AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さ�
    - クリップボード履歴ツール（Raycast / Alfred / Maccy / Windows 履歴等）利用時の対策として、クリップボード直読みに加えて**プロンプトへの非表示ペースト入力（`read -rs` 相当）**を選べるフォールバックを用意する
 1. **旧バージョン破棄とローカル反映**:
    - 新バージョン登録直後は自動破棄せず、動作確認後に `gsec destroy-old <secret>` で旧バージョンを一括破棄（Destroy）する運用を既定とする
-   - 開発環境（`dev`）向けでは、`gsec pull <secret>` または `gsec set --pull` でローカルの `.dev.vars` / `.env`（権限 `0600`）へ展開できるようにする
+   - 開発環境（`dev`）向けでは、`gsec pull <secret>` または `gsec set --pull` でローカルの `.dev.vars` / `.env`（権限 `0600`）へ展開できるようにする。使うのは `gsec run` を使えないときだけにする（[local-credentials.md](local-credentials.md) の優先 4）
 
 ## AI から人間への引き継ぎ出力手順
 
