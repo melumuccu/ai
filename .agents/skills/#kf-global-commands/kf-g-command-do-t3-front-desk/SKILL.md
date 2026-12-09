@@ -1,13 +1,13 @@
 ---
 name: kf-g-command-do-t3-front-desk
-description: Turns the current T3 Code thread into the single front desk the user talks to. It never edits files or starts work itself; it hands each request to the repo's orchestrator thread (kf-g-command-do-t3-thread-coordination), relays the six tagged notices the orchestrators send up, and answers status questions from the Mem0 ledgers. Use only inside T3 Code when the user invokes this command.
+description: Turns the current T3 Code thread into the single front desk the user talks to. It never edits files or starts work itself; it hands each request to the repo's orchestrator thread (kf-g-command-do-t3-orchestrator), relays the six tagged notices the orchestrators send up, and answers status questions from the Mem0 ledgers. Use only inside T3 Code when the user invokes this command.
 disable-model-invocation: true
 ---
 
 # T3 の窓口
 
 このコマンドを呼んだスレッドを、利用者が話す唯一の窓口にする。
-窓口は指示を repo ごとのオーケストレーター（`kf-g-command-do-t3-thread-coordination` を実行する親スレッド）へ渡し、オーケストレーターが上げてくる 6 種のタグの知らせだけを利用者に見せる。
+窓口は指示を repo ごとのオーケストレーター（`kf-g-command-do-t3-orchestrator` を実行する親スレッド）へ渡し、オーケストレーターが上げてくる 6 種のタグの知らせだけを利用者に見せる。
 
 ## 最初に守ること（必須）
 

@@ -1,19 +1,21 @@
 # 作業一覧（Mem0 status）
 
-コーディネーターのスレッドは長く使うので、会話が要約されると細部が抜ける。
+オーケストレーターのスレッドは長く使うので、会話が要約されると細部が抜ける。
 作業一覧を Mem0 の status に持ち、要約のあとや別の日でも続きから再開できるようにする。
 
 ## 置き場
 
 1. `project` は、親スレッドの作業ディレクトリのリポジトリ名にする。リポジトリでなければ `global` にする。
-1. `kind` は `status`、`key` は `t3-coordinator` にする。
+1. `kind` は `status`、`key` は `t3-orchestrator` にする。
 1. 1 つの `project` に 1 件だけ持つ。`add_memory` が「同じ key の status がある」と返したら、返された ID を `update_memory` で書き換える。
 
 ## 着手時
 
-1. `list_memories` に `project` と `kind: "status"` を渡し、`key` が `t3-coordinator` の記憶を探す。
+1. `list_memories` に `project` と `kind: "status"` を渡し、`key` が `t3-orchestrator` の記憶を探す。
+1. 同じ `project` に旧 key `t3-coordinator` の status もあれば、移し替える。`t3-orchestrator` がなければ旧 key の中身で `add_memory` し、あれば旧 key にだけある未完了の課題を足して `update_memory` する。保存が成功したのを確かめてから、旧 key の記憶を `delete_memory` で消す。保存に失敗したら旧 key は消さない。
+1. 引き継ぎで起動され、前の作業一覧が別の `project` にあると指示されたときも、同じ手順で自分の `project` の `t3-orchestrator` へ移し替える。
 1. あれば読み込み、利用者に未完了の課題を短く伝えてから再開する。
-1. 前のコーディネーターから引き継いで起動されたときは、一覧の未完了の作業スレッドへ `t3_thread_send`（`mode: "queue"`）で、報告先の `threadId` が自分に変わったことを知らせる。
+1. 前のオーケストレーターから引き継いで起動されたときは、一覧の未完了の作業スレッドへ `t3_thread_send`（`mode: "queue"`）で、報告先の `threadId` が自分に変わったことを知らせる。
 
 ## 書く内容
 
