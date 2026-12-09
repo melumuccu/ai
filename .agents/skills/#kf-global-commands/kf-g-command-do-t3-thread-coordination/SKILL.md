@@ -15,7 +15,7 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 
 - [routing.md](references/routing.md): 課題を受けたとき。自分で対応する疎通管理か、`t3_thread_launch` による新規スレッド委譲かを決め、`workspaceStrategy` を選ぶ
 - [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と、親スレッドへ送る知らせの決まりを書くとき。dashboard から pstack 独自ロールのモデル指定を読んで埋め込む
-- [escalation.md](references/escalation.md): 委譲先スレッドから知らせが届いたとき。5 種のタグ、送らないもの、書式、利用者への出し方を決める
+- [escalation.md](references/escalation.md): 委譲先スレッドから知らせが届いたとき。6 種のタグ、本番反映の見つけ方、送らないもの、書式、利用者への出し方を決める
 - [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、知らせが届いたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
 
 ## 読み進め方
