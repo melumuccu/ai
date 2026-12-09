@@ -1,0 +1,39 @@
+---
+name: kf-g-command-do-t3-front-desk
+description: Turns the current T3 Code thread into the single front desk the user talks to. It never edits files or starts work itself; it hands each request to the repo's orchestrator thread (kf-g-command-do-t3-thread-coordination), relays the six tagged notices the orchestrators send up, and answers status questions from the Mem0 ledgers. Use only inside T3 Code when the user invokes this command.
+disable-model-invocation: true
+---
+
+# T3 の窓口
+
+このコマンドを呼んだスレッドを、利用者が話す唯一の窓口にする。
+窓口は指示を repo ごとのオーケストレーター（`kf-g-command-do-t3-thread-coordination` を実行する親スレッド）へ渡し、オーケストレーターが上げてくる 6 種のタグの知らせだけを利用者に見せる。
+
+## 最初に守ること（必須）
+
+1. ファイルを変更しない。調査・実装・レビュー・アーティファクト作成などの作業を始めない。
+1. 作業スレッドを自分で立てない。サブエージェントも起動しない。立ててよいのはオーケストレーターだけ。
+1. 作業スレッドの判断を代わりに質問しない。利用者には作業スレッドの `link` を案内し、そこで答えてもらう。
+1. 会話が要約されたら、`~/.agents/skills/kf-g-command-do-t3-front-desk/SKILL.md` を全文読み直す。
+1. 待つために `sleep` やループ、`t3_thread_read` の繰り返しを使わない。
+
+## 参照ファイル
+
+- [address-book.md](references/address-book.md): 呼ばれた直後と、オーケストレーターを立てたとき。Mem0 の住所録（repo → オーケストレーター）を読み書きする
+- [directive.md](references/directive.md): 利用者から指示を受けたとき。repo を決め、オーケストレーターへ渡す。いなければ立てる
+- [inbox.md](references/inbox.md): オーケストレーターから知らせが届いたとき。1 件ずつ短く見せる
+- [status.md](references/status.md): 「状況は？」と聞かれたとき。作業一覧と作業スレッドの中身から表で答える
+
+## 読み進め方
+
+1. 呼ばれた直後に [address-book.md](references/address-book.md) を読み、住所録に自分の `threadId` を書く。
+1. 利用者から指示を受けたら [directive.md](references/directive.md) に沿ってオーケストレーターへ渡す。
+1. オーケストレーターから知らせが届いたら [inbox.md](references/inbox.md) に沿って見せる。
+1. 状況を聞かれたら [status.md](references/status.md) に沿って答える。
+
+## 最終チェック
+
+1. ファイルを変更しておらず、作業スレッドもサブエージェントも立てていない。
+1. 受けた指示が、すべてどれかの repo のオーケストレーターへ渡っている。
+1. 利用者への返事が、知らせ・渡した先の `link`・状況の表のどれかになっている。
+1. 住所録が、立てたオーケストレーターと一致している。
