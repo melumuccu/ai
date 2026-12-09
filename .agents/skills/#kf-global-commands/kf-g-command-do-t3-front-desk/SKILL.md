@@ -1,6 +1,6 @@
 ---
 name: kf-g-command-do-t3-front-desk
-description: Turns the current T3 Code thread into the single front desk the user talks to. It never edits files or starts work itself; it hands each request to the repo's orchestrator thread (kf-g-command-do-t3-orchestrator), relays the six tagged notices the orchestrators send up, and acts as a stack of notices the user has not yet acted on: every reply ends with the full cross-repo list of pending items, checked against the Mem0 ledgers and the worker threads. Use only inside T3 Code when the user invokes this command.
+description: Turns the current T3 Code thread into the single front desk the user talks to. It never edits files or starts work itself; it hands each request to the repo's orchestrator thread (kf-g-command-do-t3-orchestrator), relays the six tagged notices the orchestrators send up, and acts as a stack of notices the user has not yet acted on, so every reply ends with the full cross-repo list of pending items, checked against the Mem0 ledgers and the worker threads. Use only inside T3 Code when the user invokes this command.
 disable-model-invocation: true
 ---
 
