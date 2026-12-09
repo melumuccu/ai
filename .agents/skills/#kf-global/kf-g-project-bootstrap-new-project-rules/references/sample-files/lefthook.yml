@@ -1,0 +1,13 @@
+pre-commit:
+  parallel: true
+  commands:
+    gitleaks:
+      run: mise exec -- gitleaks git --pre-commit --redact --staged --verbose
+
+pre-push:
+  parallel: true
+  commands:
+    gitleaks:
+      run: mise exec -- gitleaks git --redact --verbose
+    test:
+      run: mise run test

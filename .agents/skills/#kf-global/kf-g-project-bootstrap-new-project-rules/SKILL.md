@@ -63,7 +63,7 @@ description: Use this skill when starting a new project and defining baseline re
 - **CI**: 未記載なら **GitHub Actions** を想定
 - **CI runner**: 未記載なら **`ubuntu-latest`** を想定
 - **公開範囲**: 未記載なら**要確認**。public または未確定の PJ では、Mac Studio self-hosted runner を**絶対に使わない**（CI runner は `ubuntu-latest` に固定）
-- **mise 中心運用・gitleaks・pre-commit / pre-push**: 原則**適用**推奨（frontend なし PJ でも backend 向けに調整）
+- **mise 中心運用・gitleaks・lefthook（pre-commit / pre-push）**: 原則**適用**推奨（frontend なし PJ でも backend 向けに調整）
 - **pnpm / Vite+ / kiso.css 等 frontend 向けルール**: frontend ありと確定するまで**要確認**または不適用
 
 ### フェーズ 2: ルール適用表の作成
@@ -128,9 +128,9 @@ AskQuestion は、**プランニング資料を提示したあと**かつ **資�
 | mise 中心運用          | 汎用                        | [devcontainer-mise.md](references/devcontainer-mise.md)     | `mise.toml` に tools / env / tasks を集約                            |
 | user settings 確認     | devcontainer 適用時         | [devcontainer-mise.md](references/devcontainer-mise.md)     | `dev.containers.*`, `dotfiles.*` を確認し重複設定を避ける            |
 | サンプルファイル起点   | 汎用                        | [devcontainer-mise.md](references/devcontainer-mise.md)     | `references/sample-files/` を初期ファイルの起点にする                |
-| gitleaks               | 汎用                        | [gitleaks-pre-commit.md](references/gitleaks-pre-commit.md) | secret scan を GitHub Action と pre-commit の両方で導入              |
-| self-hosted runner CI  | CI = Mac Studio self-hosted を **適用**、かつ repo が **private** | [kf-g-github-actions-selfhosted-runner](../kf-g-github-actions-selfhosted-runner/SKILL.md) | workflow の `runs-on` を `[self-hosted, <repo-slug>]` に固定。host runner 未登録時は merge 不可 |
-| pre-commit / pre-push  | 汎用                        | [gitleaks-pre-commit.md](references/gitleaks-pre-commit.md) | `pre-commit`, `gitleaks` を mise 管理。local hook を有効化           |
+| gitleaks                          | 汎用                        | [gitleaks-lefthook.md](references/gitleaks-lefthook.md)     | secret scan を GitHub Action と lefthook の両方で導入                |
+| self-hosted runner CI             | CI = Mac Studio self-hosted を **適用**、かつ repo が **private** | [kf-g-github-actions-selfhosted-runner](../kf-g-github-actions-selfhosted-runner/SKILL.md) | workflow の `runs-on` を `[self-hosted, <repo-slug>]` に固定。host runner 未登録時は merge 不可 |
+| lefthook（pre-commit / pre-push） | 汎用                        | [gitleaks-lefthook.md](references/gitleaks-lefthook.md)     | `lefthook`, `gitleaks` を mise 管理。local hook を有効化             |
 | pre-push 全テスト       | コード編集あり              | [pre-push-test.md](references/pre-push-test.md)             | push 前に `mise run test` で全テスト実行。1 件でも失敗したら push 拒否 |
 | pnpm 固定              | frontend あり               | [frontend-pnpm.md](references/frontend-pnpm.md)             | package manager を pnpm に固定                                       |
 | pnpm supply chain      | frontend あり               | [frontend-pnpm.md](references/frontend-pnpm.md)             | `pnpm-workspace.yaml` にセキュリティ設定                             |

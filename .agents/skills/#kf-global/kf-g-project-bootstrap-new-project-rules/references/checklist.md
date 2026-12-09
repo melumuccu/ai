@@ -5,15 +5,15 @@
 - devcontainer を **適用** とした場合、`.devcontainer/devcontainer.json` を作成したか。
 - devcontainer を **適用** とした場合、user settings の `dev.containers.*`, `dotfiles.*` を確認したか。
 - `mise.toml` が tools / env / tasks の中心になっているか。
-- `mise.toml` の `[tools]` に `pre-commit` と `gitleaks` を載せているか。
+- `mise.toml` の `[tools]` に `lefthook` と `gitleaks` を載せているか。
 - `references/sample-files/` の該当サンプルを確認したか。
 - `.github/workflows/gitleaks.yml` で self-hosted + mise なら `mise run secrets:scan` の workflow を置いたか。
 - `.github/workflows/gitleaks.yml` の `on:` が `pull_request` のみであるか（`push` を使う場合は default branch 限定であるか）。
-- `.pre-commit-config.yaml` で `pre-commit` 用 hook と `pre-push` 用 hook の `stages` を明示したか。
-- `mise run hooks-install` で `pre-commit install` と `pre-commit install --hook-type pre-push` の両方を実行できるか。
-- `pre-commit validate-config` と `pre-commit run --hook-stage pre-push` で hook 設定を検証したか。
-- pre-push 全テストを **適用** とした場合、`.pre-commit-config.yaml` に `test-pre-push` hook（`entry: mise run test`, `stages: [pre-push]`）を追加したか。
-- pre-push 全テストを **適用** とした場合、`mise run test` が PJ 内の全テストを実行し、`pre-commit run test-pre-push --hook-stage pre-push` で動作確認したか。
+- `lefthook.yml` で `pre-commit` 用 hook と `pre-push` 用 hook を分けて定義したか。
+- `mise run hooks-install` で `lefthook install` を実行できるか。
+- `lefthook validate` と `lefthook run pre-push` で hook 設定を検証したか。
+- pre-push 全テストを **適用** とした場合、`lefthook.yml` の `pre-push.commands` に `test`（`run: mise run test`）を追加したか。
+- pre-push 全テストを **適用** とした場合、`mise run test` が PJ 内の全テストを実行し、`lefthook run pre-push --command test` で動作確認したか。
 - GitHub Action に `GITHUB_TOKEN` を渡し、`GITLEAKS_LICENSE` を不要な既定値として扱っているか。
 - self-hosted runner CI を **適用** とした場合
   - repo が private か（`gh api repos/<owner>/<repo> --jq .private` が `true`）。public なら self-hosted を使わず `ubuntu-latest` にする。
