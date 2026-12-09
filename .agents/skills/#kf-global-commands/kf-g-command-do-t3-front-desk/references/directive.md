@@ -27,12 +27,12 @@
    - `clientRequestId`: `orchestrator-<repo 名>-<日付>` のように決め、再試行でも同じ値を使う
    - `message`: 次の型
 1. `capability_denied` で断られたときは、`runtimeMode` を下げずに、利用者に full-access で窓口を立て直すよう頼む。
-1. 返ってきた `threadId` と `link` を住所録に足す。
+1. 返ってきた `threadId`・`link` と `作業一覧: <repo 名>` を、[address-book.md](address-book.md) の書式で住所録に足す。
 
 ```markdown
 `~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を全文読み、その手順に従って、このスレッドを <repo 名> のオーケストレーターにする。会話が要約されたら同じファイルを読み直す。
 指示は窓口（threadId: "<窓口の threadId>"）から届く。知らせは住所録（Mem0 の project: global、key: t3-hq）の窓口へ上げる。
-<引き継ぎのときだけ: 前のオーケストレーター（threadId: "<前の threadId>"）から引き継ぐ。作業一覧の未完了の作業スレッドへ、報告先がこのスレッドに変わったことを知らせる。>
+<引き継ぎのときだけ: 前のオーケストレーター（threadId: "<前の threadId>"）から引き継ぐ。前の作業一覧は Mem0 の project: <前の行の 作業一覧:> にある。project: <repo 名> の作業一覧へ移し替え、未完了の作業スレッドへ、報告先がこのスレッドに変わったことを知らせる。>
 
 ## 最初の指示
 <利用者の指示>
