@@ -30,7 +30,7 @@
 1. 返ってきた `threadId` と `link` を住所録に足す。
 
 ```markdown
-`~/.agents/skills/kf-g-command-do-t3-thread-coordination/SKILL.md` を全文読み、その手順に従って、このスレッドを <repo 名> のオーケストレーターにする。会話が要約されたら同じファイルを読み直す。
+`~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を全文読み、その手順に従って、このスレッドを <repo 名> のオーケストレーターにする。会話が要約されたら同じファイルを読み直す。
 指示は窓口（threadId: "<窓口の threadId>"）から届く。知らせは住所録（Mem0 の project: global、key: t3-hq）の窓口へ上げる。
 <引き継ぎのときだけ: 前のオーケストレーター（threadId: "<前の threadId>"）から引き継ぐ。作業一覧の未完了の作業スレッドへ、報告先がこのスレッドに変わったことを知らせる。>
 

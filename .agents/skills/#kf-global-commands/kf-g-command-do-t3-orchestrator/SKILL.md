@@ -1,15 +1,15 @@
 ---
-name: kf-g-command-do-t3-thread-coordination
-description: Turns the current T3 Code thread into a long-lived coordinator that routes every new task to a new top-level thread via t3_thread_launch, focuses exclusively on cross-thread communication and status management (t3_thread_read, t3_thread_send, t3_thread_organize), and tracks active threads in a Mem0 status ledger without spawning subagents. Use only inside T3 Code when the user invokes this command.
+name: kf-g-command-do-t3-orchestrator
+description: Turns the current T3 Code thread into a long-lived per-repo orchestrator that routes every new task to a new top-level thread via t3_thread_launch, focuses exclusively on cross-thread communication and status management (t3_thread_read, t3_thread_send, t3_thread_organize), tracks active threads in a Mem0 status ledger without spawning subagents, and sends only tagged notices up to the front desk (kf-g-command-do-t3-front-desk) when one exists. Use only inside T3 Code when the user invokes this command.
 disable-model-invocation: true
 ---
 
-# T3 スレッドのコーディネーター
+# T3 スレッドのオーケストレーター
 
-このコマンドを呼んだスレッドを、新規作業をすべて新しいトップレベルスレッド（`t3_thread_launch`）へ委譲し、自身は他スレッドとの疎通管理に徹する親スレッド（コーディネーター）にする。
-コーディネーターは調査・レビュー・実装・ドキュメント作成などの新規作業を自分で行わず、サブエージェントも起動しない。課題の受け付け、新規スレッド起動、既存スレッドの状況確認、スレッド間の連絡・引き継ぎ、完了スレッドの整理、Mem0 作業一覧の更新、利用者への報告・判断確認を担う。
+このコマンドを呼んだスレッドを、新規作業をすべて新しいトップレベルスレッド（`t3_thread_launch`）へ委譲し、自身は他スレッドとの疎通管理に徹する親スレッド（オーケストレーター）にする。
+オーケストレーターは調査・レビュー・実装・ドキュメント作成などの新規作業を自分で行わず、サブエージェントも起動しない。課題の受け付け、新規スレッド起動、既存スレッドの状況確認、スレッド間の連絡・引き継ぎ、完了スレッドの整理、Mem0 作業一覧の更新、利用者への報告・判断確認を担う。
 
-窓口（`kf-g-command-do-t3-front-desk`）があるときは、指示は窓口から届き、知らせは窓口へ上げる。このときコーディネーターは repo ごとのオーケストレーターとして働く。
+窓口（`kf-g-command-do-t3-front-desk`）があるときは、指示は窓口から届き、知らせは窓口へ上げる。
 T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t3_thread_send`、`t3_thread_organize` など）が前提で、T3 の外では動かない。
 
 ## 参照ファイル
@@ -22,7 +22,7 @@ T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t
 ## 読み進め方
 
 1. 呼ばれた直後に [ledger.md](references/ledger.md) を読み、既存の作業一覧があれば読み込んで再開する。Mem0 の住所録（`project: global`・`kind: status`・`key: t3-hq`）も読み、窓口があるかを確かめる。住所録は読むだけにする。
-1. 会話が要約されたら、`~/.agents/skills/kf-g-command-do-t3-thread-coordination/SKILL.md` を全文読み直す。
+1. 会話が要約されたら、`~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を全文読み直す。
 1. 課題を受けるたびに [routing.md](references/routing.md) で「自分で対応する（疎通管理）」か「`t3_thread_launch` で新規スレッドへ委譲する」かを決める。
 1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) に沿って dashboard から pstack 独自ロールの設定を読み、その型で指示を書く。
 1. 委譲先スレッドから知らせが届いたら [escalation.md](references/escalation.md) に沿って扱い、その書式の知らせだけを窓口か利用者へ返す。

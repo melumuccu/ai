@@ -39,7 +39,7 @@
         "./kf-g-command-do-manual-fix-to-skill",
         "./kf-g-command-do-pr-rev-comment",
         "./kf-g-command-do-t3-front-desk",
-        "./kf-g-command-do-t3-thread-coordination"
+        "./kf-g-command-do-t3-orchestrator"
       ],
       "source": "./.agents/skills/#kf-global-commands",
       "strict": false

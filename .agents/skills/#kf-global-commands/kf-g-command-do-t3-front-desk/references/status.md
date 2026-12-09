@@ -4,8 +4,8 @@
 
 ## 手順
 
-1. [address-book.md](address-book.md) の住所録から repo 名の一覧を得る。
-1. repo ごとに、`list_memories` に `project: <repo 名>` と `kind: "status"` を渡し、`key` が `t3-coordinator` の作業一覧を読む。
+1. [address-book.md](address-book.md) の住所録から、repo 名と `作業一覧:` の `project` を得る。
+1. repo ごとに、`list_memories` にその `project` と `kind: "status"` を渡し、`key` が `t3-orchestrator` の作業一覧を読む。なければ旧 key の `t3-coordinator` を読む。
 1. 一覧にある作業スレッドを、`進行中` も含めてすべて `t3_thread_read` で読み、最新のメッセージを数件だけ確かめる。質問のまま止まっているもの、エラーで止まっているものを拾う。
 1. 作業一覧は書き換えない。オーケストレーターにも送らない。正本はオーケストレーターが持つ。
 

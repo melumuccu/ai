@@ -1,6 +1,6 @@
 # 知らせを見せる
 
-オーケストレーターは、作業スレッドからの知らせを 6 種のタグ（[判断] [マージ可] [目視] [停止] [完成] [本番反映]）の書式で上げてくる。書式の正本は `kf-g-command-do-t3-thread-coordination` の references/escalation.md にある。
+オーケストレーターは、作業スレッドからの知らせを 6 種のタグ（[判断] [マージ可] [目視] [停止] [完成] [本番反映]）の書式で上げてくる。書式の正本は `kf-g-command-do-t3-orchestrator` の references/escalation.md にある。
 
 ## 届いたとき
 
