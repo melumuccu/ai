@@ -1,6 +1,6 @@
 ---
 name: kf-g-dependency-library-selection-policy
-description: Policy for adding or reviewing third-party dependencies: prefer trusted vendors, screen out low-adoption packages, document exceptions.
+description: "Policy for adding or reviewing third-party dependencies: prefer trusted vendors, screen out low-adoption packages, document exceptions."
 ---
 
 # 依存ライブラリ選定規約

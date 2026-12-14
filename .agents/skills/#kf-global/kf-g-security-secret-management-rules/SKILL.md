@@ -1,6 +1,6 @@
 ---
 name: kf-g-security-secret-management-rules
-description: Personal-project secret rules: single GCP Secret Manager vault, .env bundling, gsec wrapper for humans, and no plaintext secrets or SA key files on Mac.
+description: "Personal-project secret rules: single GCP Secret Manager vault, .env bundling, gsec wrapper for humans, and no plaintext secrets or SA key files on Mac."
 ---
 
 # 環境変数・シークレット管理ルール

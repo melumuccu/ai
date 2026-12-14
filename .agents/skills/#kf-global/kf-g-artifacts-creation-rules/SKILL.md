@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-creation-rules
-description: Mandatory rules for creating HTML/doc artifacts: visual-first layout, plain Japanese, design-tokens.md, ~/artifacts reserve/archive workflow, and Tailscale viewer links.
+description: "Mandatory rules for creating HTML/doc artifacts: visual-first layout, plain Japanese, design-tokens.md, ~/artifacts reserve/archive workflow, and Tailscale viewer links."
 ---
 
 # kf-g-artifacts-creation-rules
