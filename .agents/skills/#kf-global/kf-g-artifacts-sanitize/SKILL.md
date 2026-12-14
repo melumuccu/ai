@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-sanitize
-description: Use this skill when creating artifacts. Apply it to revise those artifacts so they read as natural, standalone deliverables and do not leak prompt instructions, conversation history, implementation constraints, or production-process traces.
+description: Sanitize artifacts into standalone deliverables by removing prompt instructions, conversation history, and process traces.
 ---
 
 # kf-g-artifacts-sanitize

@@ -1,6 +1,6 @@
 ---
 name: kf-g-writing-japanese-concise-structured-response
-description: Write or revise Japanese Markdown documents in this repository with a concise, structured style. Use this whenever the task involves drafting Markdown, especially maintainable ordered lists with 1.-style numbering and anchor-based cross references.
+description: Write concise, structured Japanese Markdown docs using 1.-style ordered lists and anchor cross-references.
 ---
 
 # Japanese Writing Style For Markdown

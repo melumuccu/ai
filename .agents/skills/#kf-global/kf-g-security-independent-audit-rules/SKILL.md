@@ -1,6 +1,6 @@
 ---
 name: kf-g-security-independent-audit-rules
-description: Use this skill whenever you create, design, implement, or modify anything that touches security, such as authentication, authorization, secrets, keys, tokens, credentials, IAM or permissions, network exposure, encryption, sandboxing, untrusted input boundaries (path handling, shell or SQL execution), or a decision artifact that recommends one of these. Apply it before asking a human to review, approve, decide, merge, or visually check that work, to require an audit by a different agent and to finish fixing its findings first.
+description: Require an independent agent audit and fix findings before human review whenever work touches auth, secrets, permissions, network exposure, or untrusted input.
 ---
 
 # セキュリティ作業の独立監査ルール

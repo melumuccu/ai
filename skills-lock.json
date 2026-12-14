@@ -1,35 +1,11 @@
 {
   "version": 2,
   "skills": {
-    "daisyui": {
-      "source": "saadeghi/daisyui",
-      "sourceType": "github",
-      "skillPath": "skills/daisyui/SKILL.md",
-      "computedHash": "56bc98c80f2a5fa9dbcca38947aebf816de29257afb52a6c01a9128fcd761985"
-    },
-    "docker-expert": {
-      "source": "sickn33/antigravity-awesome-skills",
-      "sourceType": "github",
-      "skillPath": "skills/docker-expert/SKILL.md",
-      "computedHash": "6cfda494d696d4de7ece02888729a58eae14bd64cda8015c9153573efc25d8e5"
-    },
-    "gh": {
-      "source": "cli/cli",
-      "sourceType": "github",
-      "skillPath": "skills/gh/SKILL.md",
-      "computedHash": "0a2c7140ae457040c54871805e270fffa244dd28c17fcacff3367d6326c8e125"
-    },
     "gh-stack": {
       "source": "github/gh-stack",
       "sourceType": "github",
       "skillPath": "skills/gh-stack/SKILL.md",
       "computedHash": "d0fb86324ac8afa0700d2bf5ac21b788361a7d4e88d76313ecfcb74fc47ac3c5"
-    },
-    "skill-creator": {
-      "source": "anthropics/skills",
-      "sourceType": "github",
-      "skillPath": "skills/skill-creator/SKILL.md",
-      "computedHash": "2d7f889e6ae93c6c27d699856942c336b5b8644537496987d5571043d059b1dc"
     },
     "yomiyasu": {
       "source": "nanaism/yomiyasu",
