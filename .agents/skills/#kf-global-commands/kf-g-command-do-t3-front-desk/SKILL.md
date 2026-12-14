@@ -1,6 +1,6 @@
 ---
 name: kf-g-command-do-t3-front-desk
-description: Turns the current T3 Code thread into the user's stateless front desk: routes directives to per-repo orchestrators, relays six tagged notices, and maintains a Mem0 pending stack.
+description: "Turns the current T3 Code thread into the user's stateless front desk: routes directives to per-repo orchestrators, relays six tagged notices, and maintains a Mem0 pending stack."
 disable-model-invocation: true
 ---
 

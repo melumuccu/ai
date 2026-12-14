@@ -1,6 +1,6 @@
 ---
 name: kf-g-command-do-t3-orchestrator
-description: Turns a T3 Code thread into a stateless per-repo orchestrator: launches top-level worker threads, tracks Mem0 status ledger, and relays tagged notices.
+description: "Turns a T3 Code thread into a stateless per-repo orchestrator: launches top-level worker threads, tracks Mem0 status ledger, and relays tagged notices."
 disable-model-invocation: true
 ---
 
