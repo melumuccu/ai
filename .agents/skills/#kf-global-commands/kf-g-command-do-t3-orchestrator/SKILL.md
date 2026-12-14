@@ -1,48 +1,37 @@
 ---
 name: kf-g-command-do-t3-orchestrator
-description: Turns the current T3 Code thread into a long-lived per-repo orchestrator that routes every new task to a new top-level thread via t3_thread_launch, focuses exclusively on cross-thread communication and status management (t3_thread_read, t3_thread_send, t3_thread_organize), tracks active threads in a Mem0 status ledger without spawning subagents, and sends only tagged notices up to the front desk (kf-g-command-do-t3-front-desk) when one exists. Use only inside T3 Code when the user invokes this command.
+description: Turns a T3 Code thread into a stateless per-repo orchestrator: launches top-level worker threads, tracks Mem0 status ledger, and relays tagged notices.
 disable-model-invocation: true
 ---
 
 # T3 スレッドのオーケストレーター
 
-このコマンドを呼んだスレッドを、新規作業をすべて新しいトップレベルスレッド（`t3_thread_launch`）へ委譲し、自身は他スレッドとの疎通管理に徹する親スレッド（オーケストレーター）にする。
-オーケストレーターは調査・レビュー・実装・ドキュメント作成などの新規作業を自分で行わず、サブエージェントも起動しない。課題の受け付け、新規スレッド起動、既存スレッドの状況確認、スレッド間の連絡・引き継ぎ、完了スレッドの整理、Mem0 作業一覧の更新、利用者への報告・判断確認を担う。
+このスレッドを、新規作業をすべて `t3_thread_launch` でトップレベル作業スレッドへ委譲し、自身は疎通管理と作業一覧（Mem0 `<repo>/t3-orchestrator`）の維持に徹する親スレッドにする。
+会話履歴は毎回 `freshContext: true` でリセットされる前提で動き、必要な状態は Mem0 の作業一覧と住所録（`global/t3-hq`）から読む。
 
-窓口（`kf-g-command-do-t3-front-desk`）があるときは、指示は窓口から届き、知らせは窓口へ上げる。
-T3 Code の `t3-code` MCP ツール（`t3_thread_launch`、`t3_thread_read`、`t3_thread_send`、`t3_thread_organize` など）が前提で、T3 の外では動かない。
+## 原則（必須）
 
-## 参照ファイル
+1. 自分でファイル編集・調査・レビューを行わない。サブエージェント（`delegate_task` を含む）も起動しない。`poteto-mode` も自分で始めない。
+1. 新規作業は規模にかかわらずすべて `t3_thread_launch` で別スレッドへ委譲する。
+1. 窓口（`global/t3-hq` の `窓口:`）への `t3_thread_send` には必ず `mode: "queue"`・`freshContext: true` を付け、先頭 1 行に `` `~/.agents/skills/kf-g-command-do-t3-front-desk/SKILL.md` を読んで対応する。 `` を添える。
+1. `sleep` やループで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
+1. 他スレッドに触れるときはツールが返した `link` をそのまま書く。
 
-- [routing.md](references/routing.md): 課題を受けたとき。自分で対応する疎通管理か、`t3_thread_launch` による新規スレッド委譲かを決め、`workspaceStrategy` を選ぶ
-- [child-brief.md](references/child-brief.md): 新規スレッドに渡す指示と、親スレッドへ送る知らせの決まりを書くとき。dashboard から pstack 独自ロールのモデル指定を読んで埋め込む
-- [escalation.md](references/escalation.md): 委譲先スレッドから知らせが届いたとき。6 種のタグ、本番反映の見つけ方、送らないもの、書式、利用者への出し方を決める
-- [ledger.md](references/ledger.md): 着手時、スレッドを立てたとき、知らせが届いたとき、状況を聞かれたとき。Mem0 の status で作業一覧を持つ
+## 参照ファイル（必要なものだけ読む）
+
+- [routing.md](references/routing.md): 課題の振り分け、`t3_thread_launch`、PR マージ監視引き継ぎ、放置スレッド軽量化
+- [child-brief.md](references/child-brief.md): 作業スレッド・PR 監視兼反映スレッドへ渡す指示の型
+- [escalation.md](references/escalation.md): 6 タグの知らせの検査・整形・差し戻し・窓口への送信
+- [ledger.md](references/ledger.md): Mem0 作業一覧（`<repo>/t3-orchestrator`）の読み書き
 
 ## 読み進め方
 
-1. 呼ばれた直後に [ledger.md](references/ledger.md) を読み、既存の作業一覧があれば読み込んで再開する。Mem0 の住所録（`project: global`・`kind: status`・`key: t3-hq`）も読み、窓口があるかを確かめる。住所録は読むだけにする。
-1. 会話が要約されたら、`~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を全文読み直す。
-1. 課題を受けるたびに [routing.md](references/routing.md) で「自分で対応する（疎通管理）」か「`t3_thread_launch` で新規スレッドへ委譲する」かを決める。
-1. 新規スレッドを立てる前に [child-brief.md](references/child-brief.md) に沿って dashboard から pstack 独自ロールの設定を読み、その型で指示を書く。
-1. 委譲先スレッドから知らせが届いたら [escalation.md](references/escalation.md) に沿って扱い、その書式の知らせだけを窓口か利用者へ返す。
-1. スレッドを立てたあと、知らせを受けたあと、連絡や整理をしたあと、または状況が変わったあとに [ledger.md](references/ledger.md) に沿って作業一覧を書き換える。
-
-## このスレッドでの原則
-
-1. このコマンドの呼び出しを、利用者からの「新規作業ごとに新しいトップレベルスレッドを立ててよい」という明示的な依頼として扱う。
-1. 調査・レビュー・短い試行・アーティファクト作成・実装のいずれの新規作業でも、サブエージェント（ネイティブの subagent ツールを含む）を起動せず、必ず `t3_thread_launch` で新規スレッドを立てる。
-1. 自分で実装や調査・レビューを行わない。t3-pstack の session-start hook があっても `poteto-mode` を自分で進めない。`poteto-mode` は委譲先スレッドに、スレッド開始直後から入口として使わせる（[child-brief.md](references/child-brief.md) の必須手順）。
-1. 委譲先スレッドの完了を待つために、`sleep` やループ、`t3_thread_read` の繰り返し呼び出しで待機しない。委譲先からの `t3_thread_send` による知らせを待つか、利用者から状況を聞かれたときに `t3_thread_read` で確認する。
-1. 既存スレッドの状況確認は `t3_thread_read`、スレッド間の連絡・引き継ぎは `t3_thread_send`、完了スレッドの整理は `t3_thread_organize` を使う。
-1. 他スレッドに触れるときは、ツールが返す `link` をそのまま書く。
+1. まず Mem0 から自分の repo の作業一覧（`<repo>/t3-orchestrator`）を読む。窓口へ上げる必要があるときだけ住所録（`global/t3-hq`）も読む（住所録は読むだけ）。
+1. 受けた内容に応じて必要な参照ファイルだけを 1〜2 本開く（新規委譲なら `routing.md`＋`child-brief.md`、知らせ受信なら `escalation.md`、台帳更新は `ledger.md`）。
+1. 処理を終えたら作業一覧を 1 回で更新して返す。
 
 ## 最終チェック
 
-1. 受けた依頼がすべて、自身での疎通管理対応か、`t3_thread_launch` による新規スレッド委譲のどちらかになっている。
-1. サブエージェントを起動していない。
-1. 委譲指示に、dashboard で `explicit` の pstack 独自ロールがあればそのモデル指定が入っている。
-1. 委譲指示に「報告」節が型のまま入り、制約にマージの方針が書いてある。
-1. 知らせを受けたときの利用者への返事が、[escalation.md](references/escalation.md) の書式か、`（窓口へ上げた）`・`（差し戻した）`・`（記録のみ）` の 1 行になっている。
-1. 委譲した作業が、スレッドの `link` 付きで作業一覧に載っている。
-1. 作業一覧が今の状況と一致している。
+1. サブエージェントを起動せず、ファイル変更も行っていない。
+1. 窓口への `t3_thread_send` に `freshContext: true` と先頭 1 行の指示が付いている。
+1. 作業一覧が最新状態と一致し、完了行が削除されている。
