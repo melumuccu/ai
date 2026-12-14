@@ -91,7 +91,7 @@ Git の staged / unstaged 差分を比較し、手動修正から判断ルール
 
 この段階で最低限読む対象:
 
-- skill 作成のベストプラクティスを扱うメタ的な skill。通常は `skill-creator` を第一候補とし、必要に応じて命名や配置のために `kf-g-skill-naming-creation-organization-rules` も参照する。
+- skill 作成のベストプラクティスを扱うメタ的な skill。`~/projects/ai/.agents/on-demand-skills/skill-creator/SKILL.md` を第一候補とし、必要に応じて命名や配置のために `~/projects/ai/.agents/on-demand-skills/kf-g-skill-naming-creation-organization-rules/SKILL.md` も参照する。
 - 今回 skill に組み込もうとしているルールと主題が近い既存 skill。AI agent が利用可能な skill 一覧の `name` と `description` から候補を選び、統合先候補になりうる skill の `SKILL.md` を読む。
 
 読む目的:
@@ -204,5 +204,5 @@ skill を作成または更新したら、最後に次を簡潔に報告する�
 
 ## 参照 skill
 
-- `skill-creator` — skill 作成のベストプラクティス
-- `kf-g-skill-naming-creation-organization-rules` — skill 命名・配置
+- `~/projects/ai/.agents/on-demand-skills/skill-creator/SKILL.md` — skill 作成のベストプラクティス
+- `~/projects/ai/.agents/on-demand-skills/kf-g-skill-naming-creation-organization-rules/SKILL.md` — skill 命名・配置

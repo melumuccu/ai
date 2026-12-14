@@ -13,20 +13,9 @@
       "skills": [
         "./kf-g-artifacts-creation-rules",
         "./kf-g-artifacts-sanitize",
-        "./kf-g-css-flex-grid",
-        "./kf-g-css-spacing-gap-margin-rules",
-        "./kf-g-css-tak-animations",
-        "./kf-g-css-tak-design-system-terminology",
-        "./kf-g-css-tak-font-size-text-zoom",
-        "./kf-g-css-tak-responsive-rules",
-        "./kf-g-css-tak-typography",
         "./kf-g-dependency-library-selection-policy",
-        "./kf-g-github-actions-selfhosted-runner",
-        "./kf-g-project-bootstrap-new-project-rules",
         "./kf-g-security-independent-audit-rules",
         "./kf-g-security-secret-management-rules",
-        "./kf-g-skill-authoring-body-structure-rules",
-        "./kf-g-skill-naming-creation-organization-rules",
         "./kf-g-writing-japanese-concise-structured-response"
       ],
       "source": "./.agents/skills/#kf-global",
@@ -59,11 +48,7 @@
       "description": "Repository skills that from external sources",
       "name": "external",
       "skills": [
-        "./daisyui",
-        "./docker-expert",
-        "./gh",
         "./gh-stack",
-        "./skill-creator",
         "./yomiyasu"
       ],
       "source": "./.agents-external-skills",

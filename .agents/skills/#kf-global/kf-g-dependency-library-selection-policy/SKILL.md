@@ -1,6 +1,6 @@
 ---
 name: kf-g-dependency-library-selection-policy
-description: Use this project skill whenever adding, replacing, evaluating, or reviewing third-party libraries or package dependencies in this repository. It prioritizes trusted vendor-backed packages, screens out low-adoption or individual-maintained libraries, and requires documented justification for unavoidable exceptions.
+description: Policy for adding or reviewing third-party dependencies: prefer trusted vendors, screen out low-adoption packages, document exceptions.
 ---
 
 # 依存ライブラリ選定規約

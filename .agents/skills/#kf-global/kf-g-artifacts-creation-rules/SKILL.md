@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-creation-rules
-description: Mandatory authoring, design-token, and workflow rules for creating artifacts (HTML documents, reports, specs, visual summaries, and standalone deliverables). Always use this skill before drafting, revising, or archiving any artifact to follow the visual-first layout with diagrams/tables/screenshots, plain high-school-level Japanese vocabulary, short concise sentences, shared HTML design tokens (references/design-tokens.md), and the local HTML artifact workflow (~/artifacts placement, sequential filename reservation, Tailscale viewer URL linking, and post-task archiving).
+description: Mandatory rules for creating HTML/doc artifacts: visual-first layout, plain Japanese, design-tokens.md, ~/artifacts reserve/archive workflow, and Tailscale viewer links.
 ---
 
 # kf-g-artifacts-creation-rules
