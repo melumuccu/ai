@@ -11,7 +11,7 @@
 
 1. 状況確認は `t3_thread_read({ threadId, limit: 3, runLimit: 1, maxCharsPerItem: 800 })` を使う。
 1. 完了したスレッドは `t3_thread_organize({ threadId, action: "settle" })` で整理する。
-1. **放置スレッドの軽量化（`[軽量化]` 受信時）**: 作業スレッドから放置タイマー発火による `[軽量化]` と引き継ぎメモを受けたら、その同じ作業スレッドへ `t3_thread_send({ threadId: <作業スレッドID>, mode: "queue", freshContext: true, message: "<引き継ぎメモ＋待機中の質問・確認事項>" })` を送る。スレッド URL を変えずに文脈だけを 30〜40k へリセットでき、窓口への再通知は不要。
+1. **放置スレッドの軽量化（`[軽量化]` 受信時）**: 作業スレッドから放置タイマー発火による `[軽量化]` と引き継ぎメモを受けたら、その同じ作業スレッドへ `t3_thread_send({ threadId: <作業スレッドID>, mode: "queue", freshContext: true, message: "<引き継ぎメモ＋待機中の質問・確認事項>（質問ツールは呼ばず、利用者の返答を待ってターンを終える）" })` を送る。スレッド URL を変えずに文脈だけを 30〜40k へリセットでき、窓口への再通知は不要。
 
 ## t3_thread_launch（新規作業スレッド）
 
