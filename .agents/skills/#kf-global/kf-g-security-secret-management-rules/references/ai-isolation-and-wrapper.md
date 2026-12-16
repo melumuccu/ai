@@ -15,10 +15,10 @@
 | 優先度 | 隔離方式 | 必須構成 |
 | --- | --- | --- |
 | 最推奨 | DevContainer / Docker / 専用 OS ユーザーによるサンドボックス隔離 | `.env*`・`.dev.vars*` に加え、**`~/.config/gcloud`（GCP 認証情報）をマウント・許可対象から完全に除外する** |
-| 次点 | エージェント側の無視・拒否ルール（`.cursorignore`、`permissions.deny` 等） | 実値ファイルの読取と `gcloud secrets` / `env` / `printenv` / `security find-generic-password` / `op` / `gsec` 等の実行を拒否設定へ登録し、シェル実行を承認制にする |
+| 次点 | エージェント側の無視・拒否ルール（ユーザー全体の `~/.claude/settings.json` 等、`.cursorignore`） | 実値ファイル・`~/.config/gsec/**`・`*se-key*.blob` の読取と `gcloud secrets` / `env` / `printenv` / `security find-generic-password` / `op` / `gsec` 全実行 / `se-signer` の実行をユーザー全体の拒否設定へ登録し、シェル実行を承認制にする |
 | 併用必須 | ディスク非永続化 | 作業ディレクトリへ実値ファイルを常駐させず、`gsec run` で実行時にメモリ注入する。置き場の優先順は [local-credentials.md](local-credentials.md) に従う |
 
-実値ファイルだけを隠しても `gcloud` 認証が通れば Secret Manager から直接取得できるため、`~/.config/gcloud` の遮断を必須とする。
+実値ファイルだけを隠しても `gcloud` 認証が通れば Secret Manager から直接取得できるため、`~/.config/gcloud` の遮断を必須とする。また、Mac 上の `gsec reader`（Secure Enclave + WIF）は同一 OS ユーザー内のプロセスからの利用を構造上防げない（`se-signer` の形状検証は誤用防止であり隔離境界ではない）。グローバル拒否設定は補助防壁とし、完全隔離には専用 OS ユーザーまたはコンテナ隔離を使う。
 
 ### AI のテスト・動作確認ルール
 
@@ -56,7 +56,13 @@ AI へ実値を見せず、シェル履歴（`.zsh_history` 等）にも残さ�
 | `gsec destroy-old <secret>` | 最新有効版以外の `ENABLED` / `DISABLED` バージョンを確認のうえ一括破棄（Destroy） |
 | `gsec list [--app ... --module ... --env ...]` | ラベル絞り込みでシークレット一覧を表示（実値は非表示） |
 | `gsec keys <secret>` | `.env` シークレットの登録済みキー名のみ表示（実値は非表示） |
-| `gsec run [--require K1,K2] <secret...> -- <cmd...>` | `.env` シークレットをメモリ上で展開して子プロセスへ注入実行（ディスク書き込みなし・`os.execvpe` 置換・危険キー拒否） |
+| `gsec run [--require K1,K2] <secret...> -- <cmd...>` | `.env` シークレットをメモリ上で展開して子プロセスへ注入実行（ディスク書き込みなし・`os.execvpe` 置換・危険キー拒否・WIF 設定済みアプリは WIF 専用で Fail-closed、`GSEC_READ_AUTH=wif` で強制可能） |
+| `gsec reader build` | Secure Enclave 署名ツール `se-signer` を `~/.local/share/gsec/se-signer`（`0700`）へビルド（`gcloud` 不要・Xcode CLT 要） |
+| `gsec reader init --app <app> [--replace]` | アプリ用の Secure Enclave 鍵を作成し、参照（`se-key-<app>.blob`・`0600`）と公開鍵 JWKS を生成（`gcloud` 不要。取り消し後の再構築時は `--replace`） |
+| `gsec reader setup --app <app> [--secret ...] [--issuer <url>] [--reenable [--same-key]]` | アプリ専用 WIF プール（`gsec-mac-<app>`）・プロバイダ（`mac-studio-<app>`）・箱別 SA（`gsec-r-...`）・Data Access 監査ログ・アプリ設定（`~/.config/gsec/readers/<app>/config.toml`）を構築して疎通確認 |
+| `gsec reader rotate --app <app>` | Secure Enclave 鍵を無停止で入れ替え（新鍵追加 → 疎通確認 → 原子置換 → 旧鍵削除） |
+| `gsec reader check --app <app>` | 24 時間監査ログ集計・IAM 最小権限・ローカル権限（`0700`/`0600`）・鍵の経過日数（365 日上限）を点検 |
+| `gsec reader revoke --app <app>` | 緊急遮断: 対象アプリの全 SA から箱権限と借用権限を剥奪し、プロバイダを無効化 |
 
 ### 生 `gcloud` 書き換えワンライナーを専用ラッパーへ置き換える理由
 

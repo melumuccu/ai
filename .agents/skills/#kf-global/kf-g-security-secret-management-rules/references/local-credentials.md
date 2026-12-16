@@ -10,7 +10,7 @@ GCP Secret Manager を使わない案件（ローカルの MCP サーバーの O
 
 | 優先 | 手段 | 例 |
 | --- | --- | --- |
-| 1 | 鍵レス認証（短命のトークンを都度発行） | CI・外部サービスからは Workload Identity Federation（OIDC）。人の端末では `gcloud auth login` のあと、CLI は `gcloud config set auth/impersonate_service_account <SA>`（または各コマンドの `--impersonate-service-account=<SA>`）、アプリや SDK は `gcloud auth application-default login --impersonate-service-account=<SA>` で、最小権限のサービスアカウントになりすました短命トークンを使う |
+| 1 | 鍵レス認証（短命のトークンを都度発行） | CI・外部サービスからは Workload Identity Federation（OIDC）。Mac の常駐・自動起動からの日常読み取りは、Secure Enclave の鍵 + WIF（`gsec reader`）で箱別 SA を 10 分だけ借り、日常起動から `gcloud` 依存を外す。管理作業で人の端末から `gcloud auth login` を使う場合も、最小権限の SA なりすましを使い、作業後は `gcloud auth revoke --all` で失効させる |
 | 2 | 実行時のメモリ注入（ディスクに書かない） | `.env` まとめシークレット（`purpose=env`）は `gsec run <secret> -- <cmd>`。1Password CLI の `op run`（`op://` 参照）など |
 | 3 | OS の鍵保管庫 | macOS Keychain に保存し、実行時に読み出して環境変数で渡す |
 | 4 | 権限を絞った一時ファイル（推奨しない） | ツールがファイルしか読めないときだけ、作業の間だけ置いて必ず消す |
@@ -19,7 +19,8 @@ GCP Secret Manager を使わない案件（ローカルの MCP サーバーの O
 
 1. なりすましには、利用者に対象 SA の `roles/iam.serviceAccountTokenCreator` と、IAM Service Account Credentials API の有効化が要る。
 1. 利用者認証の更新トークンは `~/.config/gcloud` に残り、ADC のファイル（`application_default_credentials.json`）にも `source_credentials` として入る。利用者アカウントと同じ広い権限を持つため、`~/.config/gcloud` ごと AI のサンドボックスから外す。
-1. それでも鍵ファイルより優先する。アプリごとに鍵を散らさず 1 か所にまとまり、利用者側の操作で失効でき（CLI は `gcloud auth revoke`、ADC は `gcloud auth application-default revoke`）、実際の API 呼び出しは最小権限の SA の短命トークンで行われるため。
+1. それでも鍵ファイルより優先する。アプリごとに鍵を散らさず 1 か所にまとまり、利用者側の操作で失効でき（CLI は `gcloud auth revoke --all`、ADC は `gcloud auth application-default revoke`）、実際の API 呼び出しは最小権限の SA の短命トークンで行われるため。
+1. 常駐・自動起動の日常読み取りでは `gsec reader`（Secure Enclave + アプリ専用 WIF プール + 箱別 SA）を使い、人間の `gcloud` ログインを常時維持しない。管理作業（`setup`・`rotate`・`check`・`revoke`・`set` 等）の終了後は必ず `gcloud auth revoke --all` で人間のログインを失効させる。
 
 ### 優先 2 の注意
 
