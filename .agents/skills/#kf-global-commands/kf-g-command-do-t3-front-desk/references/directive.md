@@ -26,11 +26,11 @@
 ## オーケストレーターを立てる
 
 1. `t3_project_list` で対象 repo のプロジェクトを探す。なければ利用者に登録を頼む（窓口は登録しない）。
-1. `orchestrator_capabilities` で Antigravity の `providerInstanceId` と `gemini-4-neon` の `thought_level`（`"medium"`）を確かめる。
+1. Mem0 の役割別モデル方針（`search_memory`、`project: "global"`、`query: "役割別モデル方針"`）でオーケストレーターのプロバイダ・モデル・思考量を引き、`orchestrator_capabilities` でその `providerInstanceId` と思考量の option 名・値が使えることを確かめる。
 1. `t3_thread_launch` で立てる。
    - `projectId`: 対象 repo のプロジェクト
    - `workspaceStrategy`: `{ "type": "root" }`
-   - `modelSelection`: `{ "provider": "antigravity", "instanceId": "<確認した providerInstanceId>", "model": "gemini-4-neon", "options": { "thought_level": "medium" } }`
+   - `modelSelection`: `{ "provider": "<方針のプロバイダ>", "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
    - `runtimeMode`: `"full-access"`
    - `title`: `<repo 名> オーケストレーター`
    - `clientRequestId`: `orchestrator-<repo 名>-<日付>`
