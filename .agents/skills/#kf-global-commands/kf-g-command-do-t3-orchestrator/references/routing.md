@@ -20,5 +20,6 @@
 1. `workspaceStrategy`:
    - 読み取り専用の調査・レビュー・監査: `{ type: "root" }`
    - ファイル変更・PR 作成: `{ type: "worktree", branch: "<ブランチ名>", baseRef: "origin/main", startFromOrigin: true }`（未 push の依存があるときだけローカルの基準ブランチ・`startFromOrigin: false`）
+1. `modelSelection` は [child-brief.md](child-brief.md) の「モデルと思考量」節どおり Mem0 の方針と `orchestrator_capabilities` で決める。
 1. `message` は [child-brief.md](child-brief.md) の型で作る。チェックアウト手順は書かない。作業一覧に repo 固有のマージ前条件・追加監査の記載があれば、完了条件へ転記する。
 1. 起動後、返ってきた `link` を作業一覧（[ledger.md](ledger.md)）へ 1 行足す。
