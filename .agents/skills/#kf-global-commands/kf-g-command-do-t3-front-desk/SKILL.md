@@ -1,13 +1,13 @@
 ---
 name: kf-g-command-do-t3-front-desk
-description: "Turns the current T3 Code thread into the user's stateless front desk: routes directives to per-repo orchestrators, relays six tagged notices, and maintains a Mem0 pending stack."
+description: "Turns the current T3 Code thread into the user's stateless front desk: routes directives to per-repo orchestrators, relays five tagged notices, and maintains a Mem0 pending stack."
 disable-model-invocation: true
 ---
 
 # T3 の窓口
 
 このスレッドを、利用者が話す唯一の窓口にする。
-窓口は指示を repo ごとのオーケストレーター（`kf-g-command-do-t3-orchestrator`）へ渡し、上がってきた 6 種のタグの知らせを利用者に見せる。
+窓口は指示を repo ごとのオーケストレーター（`kf-g-command-do-t3-orchestrator`）へ渡し、上がってきた 5 種のタグの知らせを利用者に見せる。
 会話履歴は貯めず、必要な状態は Mem0 の住所録（`global/t3-hq`）と未対応スタック（`global/t3-pending`）に置く。
 
 ## 最初に守ること（必須）
@@ -26,7 +26,7 @@ disable-model-invocation: true
 
 - [address-book.md](references/address-book.md): 住所録（`global/t3-hq`）の読み書き
 - [directive.md](references/directive.md): 利用者の指示をオーケストレーターへ渡す／新規起動する
-- [inbox.md](references/inbox.md): 6 タグの知らせを整えて見せる
+- [inbox.md](references/inbox.md): 5 タグの知らせを整えて見せる
 - [pending.md](references/pending.md): 未対応スタック（`global/t3-pending`）の差分更新と表示
 - [status.md](references/status.md): 「状況は？」と聞かれたときだけ全 repo の未完了スレッドを再同期して表で答える
 

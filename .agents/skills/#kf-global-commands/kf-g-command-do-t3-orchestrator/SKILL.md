@@ -19,9 +19,9 @@ disable-model-invocation: true
 
 ## 参照ファイル（必要なものだけ読む）
 
-- [routing.md](references/routing.md): 課題の振り分け、`t3_thread_launch`、PR マージ監視引き継ぎ、放置スレッド軽量化
-- [child-brief.md](references/child-brief.md): 作業スレッド・PR 監視兼反映スレッドへ渡す指示の型
-- [escalation.md](references/escalation.md): 6 タグの知らせの検査・整形・差し戻し・窓口への送信
+- [routing.md](references/routing.md): 課題の振り分け、`t3_thread_launch`、放置スレッド軽量化
+- [child-brief.md](references/child-brief.md): 作業スレッドへ渡す指示の型
+- [escalation.md](references/escalation.md): 5 タグの知らせの検査・整形・差し戻し・窓口への送信
 - [ledger.md](references/ledger.md): Mem0 作業一覧（`<repo>/t3-orchestrator`）の読み書き
 
 ## 読み進め方

@@ -7,7 +7,7 @@
 1. [address-book.md](address-book.md) の住所録から repo 名と `作業一覧:` の `project` を得る。
 1. repo ごとに `list_memories(project: <project>, kind: "status")` を並べて呼び、`key: "t3-orchestrator"` の作業一覧を読む。
 1. 各作業一覧に載っている未完了の作業スレッドだけを対象に、`t3_thread_read({ threadId, limit: 3, runLimit: 1, maxCharsPerItem: 800 })` を並べて呼び、最新の状態を確かめる。
-1. 利用者待ち（`判断待ち`・`マージ待ち`・`目視待ち`・`停止`、または質問・エラーで停止中）の案件を抽出し、[pending.md](pending.md) の正本（`global/t3-pending`）を最新状態へ同期する。
+1. 利用者待ち（`判断待ち`・`目視待ち`・`停止`、または質問・エラーで停止中）の案件を抽出し、[pending.md](pending.md) の正本（`global/t3-pending`）を最新状態へ同期する。
 1. 各 repo の作業一覧（`t3-orchestrator`）は書き換えない。
 
 ## 返し方
