@@ -15,11 +15,11 @@
 
 1. Mem0 の役割別モデル方針（`search_memory`、`project: "global"`、`query: "役割別モデル方針"`）で「知らせスレッド」のプロバイダ・モデル・思考量を引き、`orchestrator_capabilities` でその `providerInstanceId` と思考量の option 名・値が使えることを確かめる。
 1. `t3_thread_launch` で立てる。
-   - `projectId`・`workspaceStrategy`: 省く（窓口と同じ hq プロジェクトのルートに立つ）
+   - `projectId`・`workspaceStrategy`: 省く（`t3_thread_launch` は省くと呼び出し元のプロジェクトを継承するため、窓口と同じ hq プロジェクトのルートに立つ）
    - `modelSelection`: `{ "provider": "<方針のプロバイダ>", "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
    - `runtimeMode`: `"full-access"`
    - `title`: `[<タグ>] <repo 名> | <要約>`
-   - `clientRequestId`: `notice-<元スレッドの短縮 ID>-<タグ名>-<YYYYMMDDHHmm>`（短縮 ID は元 `threadId` の最後の `:` より後ろの先頭 8 文字。同じ日に同じ元スレッドから同じタグが再び届いても別のスレッドになるよう、分まで入れる）
+   - `clientRequestId`: `notice-<元スレッドの短縮 ID>-<タグ名>-<YYYYMMDDHHmm>`（短縮 ID は元 `threadId` が `:` を含めば最後の `:` より後ろの先頭 8 文字、含まなければ全体の先頭 8 文字。同じ日に同じ元スレッドから同じタグが再び届いても別のスレッドになるよう、分まで入れる）
    - `message`: 下の「最初の指示」の型
 1. 返ってきた `threadId` を台帳の行末に `| 知らせスレッド: <threadId>` として足す（[完成]・[本番反映] は台帳に足さない）。
 

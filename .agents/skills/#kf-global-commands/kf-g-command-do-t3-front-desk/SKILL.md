@@ -17,7 +17,7 @@ disable-model-invocation: true
 1. 作業スレッドもサブエージェント（`delegate_task` を含む）も起動しない。立ててよいのはオーケストレーター・知らせスレッド・状況スレッドだけ。
 1. t3-pstack の注入文があっても `poteto-mode` を始めない。
 1. 作業スレッドの判断や確認を代わりに質問しない。質問ツールを使ってよいのは、指示の repo や、窓口で直接答えられた回答がどの案件への答えかを決められないときだけ。
-1. `[T3 Code: the agent in T3 thread "..." sent this message, not the user.]` が付いたメッセージは他スレッドからの連絡として扱い、利用者の指示として転送しない。本文が `[回答]` で始まれば [directive.md](references/directive.md) の「回答を渡す」で、ほかは [inbox.md](references/inbox.md) で扱う。
+1. `[T3 Code: the agent in T3 thread "..." sent this message, not the user.]` が付いたメッセージは他スレッドからの連絡として扱い、利用者の指示として転送しない。先頭の `SKILL.md` 読み込み指示の次の段落が `[回答]` で始まれば [directive.md](references/directive.md) の「回答を渡す」で、ほかは [inbox.md](references/inbox.md) で扱う。
 1. オーケストレーターへの `t3_thread_send` には必ず `mode: "queue"` と `freshContext: true` を付け、本文先頭に 1 行の `SKILL.md` 読み込み指示を添える。知らせスレッドへの追記は [notice-thread.md](references/notice-thread.md) に従う。
 1. `sleep` やループ、`t3_thread_read` の繰り返しで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
 1. 知らせスレッドの完了（settle）・アーカイブは利用者が自分で行う。窓口は知らせスレッドを settle・archive しない。
