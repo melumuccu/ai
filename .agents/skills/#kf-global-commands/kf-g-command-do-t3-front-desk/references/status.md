@@ -15,15 +15,16 @@
 ## 状況スレッドへ流す
 
 1. 台帳で利用者待ちの行の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
-1. [notice-thread.md](notice-thread.md) の「新しく立てる」と同じモデル・`runtimeMode`・`projectId` の扱いで、`t3_thread_launch` で立てる。
+1. [notice-thread.md](notice-thread.md) の「新しく立てる」とモデル・`runtimeMode`・`projectId` の扱いだけを同じにして、`t3_thread_launch` で立てる（台帳には足さない）。
    - `title`: `[状況] <YYYY-MM-DD HH:mm> 全 repo`
    - `clientRequestId`: `status-<YYYYMMDDHHmm>`
    - `message`: 下の型
 1. 窓口の返事は `（状況スレッドへ流した）<状況スレッドの link>` の 1 行だけにする。
 1. 状況スレッドは settle・archive しない（利用者が自分で行う）。
+1. 窓口は状況の表を推敲しない。推敲は状況スレッドが行う（[notice-thread.md](notice-thread.md) の「利用者に見せる前の推敲」）。
 
 ````markdown
-このスレッドは窓口（Front-desk）が立てた状況スレッド。次の区切り線の内側を、一字一句変えずにそのまま返信として表示する。前置き・感想・ほかのツール使用は不要。
+このスレッドは窓口（Front-desk）が立てた状況スレッド。`~/.agents/skills/yomiyasu/SKILL.md` を読み、次の区切り線の内側を、件数・repo 名・タグ・状態・`link` を変えずに推敲してから返信として表示する。見出しと表の形は保つ。推敲の過程・前置き・感想は書かない。
 以降、利用者がこのスレッドに何か書いたら、自分では作業せず「指示は窓口で伝えてください」と 1 行だけ返す。
 
 ---

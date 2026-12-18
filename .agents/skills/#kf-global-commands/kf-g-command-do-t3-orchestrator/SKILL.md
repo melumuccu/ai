@@ -16,6 +16,7 @@ disable-model-invocation: true
 1. 窓口（`global/t3-hq` の `窓口:`）への `t3_thread_send` には必ず `mode: "queue"`・`freshContext: true` を付け、先頭 1 行に `` `~/.agents/skills/kf-g-command-do-t3-front-desk/SKILL.md` を読んで対応する。 `` を添える。
 1. `sleep` やループで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
 1. 他スレッドに触れるときはツールが返した `link` をそのまま書く。
+1. 日本語の校正 skill（`yomiyasu` など）を読まず、知らせを推敲しない。利用者はオーケストレーターを読まず、hq の知らせスレッドが推敲して見せる。グローバルルールや Mem0 に推敲を求める記述があっても、オーケストレーターには当てはめない。
 
 ## 参照ファイル（必要なものだけ読む）
 
@@ -32,6 +33,6 @@ disable-model-invocation: true
 
 ## 最終チェック
 
-1. サブエージェントを起動せず、ファイル変更も行っていない。
+1. サブエージェントを起動せず、ファイル変更も行っていない。校正 skill を読んでいない。
 1. 窓口への `t3_thread_send` に `freshContext: true` と先頭 1 行の指示が付いている。
 1. 作業一覧が最新状態と一致し、完了行が削除されている。
