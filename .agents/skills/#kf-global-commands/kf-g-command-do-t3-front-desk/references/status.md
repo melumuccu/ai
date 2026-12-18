@@ -15,7 +15,7 @@
 ## 状況スレッドへ流す
 
 1. 台帳で利用者待ちの行の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
-1. [notice-thread.md](notice-thread.md) の「新しく立てる」と同じモデル・`runtimeMode`・`projectId` の扱いで、`t3_thread_launch` で立てる。
+1. [notice-thread.md](notice-thread.md) の「新しく立てる」とモデル・`runtimeMode`・`projectId` の扱いだけを同じにして、`t3_thread_launch` で立てる（台帳には足さない）。
    - `title`: `[状況] <YYYY-MM-DD HH:mm> 全 repo`
    - `clientRequestId`: `status-<YYYYMMDDHHmm>`
    - `message`: 下の型
