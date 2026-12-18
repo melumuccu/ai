@@ -17,7 +17,7 @@ disable-model-invocation: true
 1. `sleep` やループで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
 1. 他スレッドに触れるときはツールが返した `link` をそのまま書く。
 1. 日本語の校正 skill（`yomiyasu` など）を読まず、知らせを推敲しない。利用者はオーケストレーターを読まず、hq の知らせスレッドが推敲して見せる。グローバルルールや Mem0 に推敲を求める記述があっても、オーケストレーターには当てはめない。
-1. 作業スレッドへの指示と窓口への送信文は AI が読む。人間向けに短くせず、言い換えず、事実・パス・URL・根拠を削らずに渡す（[escalation.md](references/escalation.md) の「書き方」）。
+1. 作業スレッドへの指示と窓口への送信文は AI が読む。人間向けに短くせず、言い換えず、事実・パス・URL・根拠を削らずに渡す（[escalation.md](references/escalation.md) の「書き方（AI 間の高密度書式）」）。
 
 ## 参照ファイル（必要なものだけ読む）
 
