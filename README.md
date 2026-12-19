@@ -28,23 +28,29 @@ pnpm --dir packages/kf-lint install
 pnpm --dir packages/kf-lint test
 ```
 
-## グローバル skill を Claude Code へ届ける
+## グローバル skill を Claude Code・Antigravity へ届ける
 
-`npx skills add -g` は skill の正本を `~/.agents/skills` に置き、選んだ agent のディレクトリへ symlink を張る。
-Claude Code は `~/.claude/skills` しか読まないので、agent に `claude-code` を含めないと届かない。
-
-入れるときに、`claude-code` と `~/.agents/skills` を読む agent（`codex` など）を両方指定する:
+main にマージしたあと、この Mac で次を実行する:
 
 ```sh
-npx skills add melumuccu/ai -g -a claude-code codex -s '*' -y
+scripts/sync-global-skills-for-home.sh
 ```
 
-1. `-a claude-code` だけだと配布先が 1 か所になり、CLI は symlink ではなくコピーを `~/.claude/skills` に置く。正本の `~/.agents/skills` も更新されない。
-1. `~/.claude/skills` に同じ名前の実体フォルダがあれば、CLI がそれを消して symlink に置き換える。
-1. 更新は `npx skills update -g` で行う。正本が書き換わるので、symlink 先の Claude Code にもそのまま届く。
-1. `update -g --discover` で増えた skill は、検出した agent へリンクされる。
-   ただし、Codex など別の agent の中で実行すると、その agent にしかリンクされない。
-   ターミナルか Claude Code から実行する。
+スクリプトは `npx skills add melumuccu/ai -g -a claude-code antigravity -s '*' -y` で入れ、各 agent が読む場所が `origin/main` と一致するかを確かめる。
+確認だけなら `--check` を付ける。不一致があれば `NG:` を出して exit 1 で終わる。
+
+| agent | 読む場所 | 中身 |
+| --- | --- | --- |
+| 正本 | `~/.agents/skills/<skill>` | 実体 |
+| Claude Code | `~/.claude/skills/<skill>` | 正本への symlink |
+| Antigravity（`agy`） | `~/.gemini/config/skills/<skill>` | 正本への symlink |
+| T3 Code の Antigravity | `~/.t3/userdata/providers/antigravity/<hash>/config/skills` | `~/.gemini/config/skills` への symlink（ないときはスクリプトが張る） |
+
+1. agent は必ず `claude-code` と `antigravity` の 2 つを指定する。配布先が 1 か所だと、CLI は symlink ではなくコピーを置き、正本の `~/.agents/skills` を更新しない。
+1. Codex は使っていないので指定しない。
+1. `npx skills update -g` と `--discover` は使わない。agent（Claude Code など）の中で実行すると、`-a` を付けない操作はその agent と `~/.agents/skills` を直接読む agent にしかリンクしないので、新しい skill が Antigravity へ届かない。スクリプトを流し直す。
+1. skill を消した・改名したときは、スクリプトが `WARN:` で古い名前を出す。`npx skills remove -g <古い skill 名> -y` で外す。
+1. `~/.gemini/antigravity/skills`（CLI 1.4 系の配置先）と `~/.gemini/skills`（Gemini CLI）は配布先にしない。
 
 ## サブエージェント 設定の sync 方法
 
