@@ -80,7 +80,8 @@ for skill_md in \
   [[ -f "${skill_md}" ]] && distributed+=("$(dirname "${skill_md}")")
 done
 if [[ ${#distributed[@]} -eq 0 ]]; then
-  fail "origin/main に配布対象の skill が見つからない"
+  echo "NG: origin/main に配布対象の skill が見つからない" >&2
+  exit 1
 fi
 
 for src in "${distributed[@]}"; do
@@ -96,7 +97,7 @@ for src in "${distributed[@]}"; do
   canonical_real="$(real_dir "${canonical}")"
   for i in "${!AGENTS[@]}"; do
     link="${AGENT_DIRS[$i]}/${name}"
-    if [[ ! -L "${link}" ]]; then
+    if [[ ! -L "${link}" || -z "${canonical_real}" ]]; then
       fail "${link} が symlink でない（${AGENTS[$i]}）"
     elif [[ "$(real_dir "${link}")" != "${canonical_real}" ]]; then
       fail "${link} が ${canonical} を指していない（${AGENTS[$i]}）"
@@ -107,13 +108,14 @@ done
 antigravity_real="$(real_dir "${ANTIGRAVITY_DIR}")"
 for config in "${T3_ANTIGRAVITY_PROFILES}"/*/config; do
   [[ -d "${config}" ]] || continue
-  if [[ "$(real_dir "${config}/skills")" != "${antigravity_real}" ]]; then
+  if [[ -z "${antigravity_real}" || "$(real_dir "${config}/skills")" != "${antigravity_real}" ]]; then
     fail "${config}/skills が ${ANTIGRAVITY_DIR} を指していない（T3 の Antigravity プロファイル）"
   fi
 done
 
 # main から消えた・改名された skill の残りを知らせる（remove は人が名前を確かめて行う）
 for installed in "${CANONICAL_DIR}"/*/; do
+  [[ -d "${installed}" ]] || continue
   name="$(basename "${installed}")"
   found=false
   for src in "${distributed[@]}"; do
