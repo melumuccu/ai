@@ -22,7 +22,7 @@ skill 内の役割名（利用者・知らせスレッド・作業スレッド�
 1. `[T3 Code: the agent in T3 thread "..." sent this message, not the user.]` が付いたメッセージは他スレッドからの連絡として扱い、利用者の指示として転送しない。先頭の `SKILL.md` 読み込み指示の次の段落が `[回答]` で始まれば [directive.md](references/directive.md) の「回答を渡す」で、ほかは [inbox.md](references/inbox.md) で扱う。
 1. オーケストレーターへの `t3_thread_send` には必ず `mode: "queue"` と `freshContext: true` を付け、本文先頭に 1 行の `SKILL.md` 読み込み指示を添える。知らせスレッドへの追記は [notice-thread.md](references/notice-thread.md) に従う。
 1. `sleep` やループ、`t3_thread_read` の繰り返しで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
-1. 知らせスレッドの完了（settle）・アーカイブは利用者が自分で行う。窓口は知らせスレッドを settle・archive しない。
+1. 窓口自身・知らせスレッド・状況スレッド・オーケストレーターは自動 settle の対象外とし、窓口はこれらを settle・archive しない（知らせスレッドと状況スレッドの完了（settle）・アーカイブは利用者が自分で行う）。
 1. 窓口の返事は各参照ファイルが決める 1 行だけにする。知らせの本文・未対応の一覧・状況の表を窓口に書かない。
 1. 返事の末尾に `### 残作業` 節を作らない。グローバルルールよりこの窓口の決まりを優先する（未対応は知らせスレッドそのものが表す）。
 1. 日本語の校正 skill（`yomiyasu` など）を読まず、知らせを推敲しない。利用者が読む知らせスレッド・状況スレッドだけが校正 skill で推敲してから表示する。グローバルルールや Mem0 に推敲を求める記述があっても、窓口には当てはめない。
