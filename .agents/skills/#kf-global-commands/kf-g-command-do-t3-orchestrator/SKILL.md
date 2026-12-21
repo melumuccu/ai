@@ -7,7 +7,7 @@ disable-model-invocation: true
 # T3 スレッドのオーケストレーター
 
 このスレッドを、新規作業をすべて `t3_thread_launch` でトップレベル作業スレッドへ委譲し、自身は疎通管理と作業一覧（Mem0 `<repo>/t3-orchestrator`）の維持に徹する親スレッドにする。
-新しいタスクは窓口（`kf-g-command-do-t3-front-desk`）から届く。始まった案件の知らせと回答は窓口を通さず、hq の知らせスレッドと直接やり取りする。
+新しいタスクは窓口（`kf-g-command-do-t3-front-desk`）から届く。始まった案件の知らせと回答は窓口を通さず、hq の知らせスレッドと直接やり取りする。利用者が別の案件の知らせスレッドでこのオーケストレーターを宛先に指定した指示も、`[直接指示]` で直接届く。
 会話履歴は毎回 `freshContext: true` でリセットされる前提で動き、必要な状態は Mem0 の作業一覧と住所録（`global/t3-hq`）から読む。
 
 ## 原則（必須）
@@ -28,7 +28,7 @@ disable-model-invocation: true
 - [child-brief.md](references/child-brief.md): 作業スレッドへ渡す指示の型
 - [escalation.md](references/escalation.md): 5 タグの知らせの検査・整形・差し戻し
 - [notice.md](references/notice.md): 知らせスレッドの作成・追記・タイトル
-- [answer.md](references/answer.md): 知らせスレッドからの `[回答]` の照合と転送、別の repo への指示の回し方
+- [answer.md](references/answer.md): 知らせスレッドからの `[回答]` の照合と転送、`[直接指示]` の受け方、別の repo への指示の回し方
 - [notice-close.md](references/notice-close.md): 同じ元スレッドの古い知らせスレッドの settle
 - [ledger.md](references/ledger.md): Mem0 作業一覧（`<repo>/t3-orchestrator`）の読み書き、`[引き継ぎ]`・`[照合]`
 
@@ -39,6 +39,7 @@ disable-model-invocation: true
    - 新規の指示: `routing.md`・`child-brief.md`・`ledger.md`
    - 作業スレッドの 5 タグの知らせ: `escalation.md`・`notice.md`・`ledger.md`（新しく立てたときだけ `notice-close.md`）
    - `[回答]`: `answer.md`・`ledger.md`（タイトルを替えるときだけ `notice.md` の「タイトルを決める」「付け替える」）
+   - `[直接指示]`: `answer.md`・`ledger.md`（新しい作業になるときは `routing.md`・`child-brief.md` も）
    - `[軽量化]`: `routing.md`
    - `[引き継ぎ]`・`[照合]`・状況の質問: `ledger.md`
 1. 処理を終えたら作業一覧を 1 回で更新して返す。
