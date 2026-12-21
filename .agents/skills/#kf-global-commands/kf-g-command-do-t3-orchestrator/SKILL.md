@@ -24,7 +24,7 @@ disable-model-invocation: true
 
 ## 参照ファイル（必要なものだけ読む）
 
-- [routing.md](references/routing.md): 課題の振り分け、`t3_thread_launch`、放置スレッド軽量化
+- [routing.md](references/routing.md): 課題の振り分け、`t3_thread_launch`、スレッドの軽量化
 - [child-brief.md](references/child-brief.md): 作業スレッドへ渡す指示の型
 - [escalation.md](references/escalation.md): 5 タグの知らせの検査・整形・差し戻し
 - [notice.md](references/notice.md): 知らせスレッドの作成・追記・タイトル
@@ -40,7 +40,7 @@ disable-model-invocation: true
    - 作業スレッドの 5 タグの知らせ: `escalation.md`・`notice.md`・`ledger.md`（新しく立てたときだけ `notice-close.md`）
    - `[回答]`: `answer.md`・`ledger.md`（タイトルを替えるときだけ `notice.md` の「タイトルを決める」「付け替える」）
    - `[直接指示]`: `answer.md`・`ledger.md`（新しい作業になるときは `routing.md`・`child-brief.md` も）
-   - `[軽量化]`: `routing.md`
+   - `[軽量化]`: `routing.md`・`ledger.md`
    - `[引き継ぎ]`・`[照合]`・状況の質問: `ledger.md`
 1. 処理を終えたら作業一覧を 1 回で更新して返す。
 
