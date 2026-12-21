@@ -1,24 +1,26 @@
 # 状況を答える
 
-「状況は？」と聞かれたときだけ、住所録の各 repo の作業一覧と、一覧に載っている未完了スレッドだけを読み直す。誰も起こさない。
+「状況は？」と聞かれたときだけ、住所録の各 repo の作業一覧と、一覧に載っている未完了スレッドだけを読む。作業スレッドは起こさない。
 結果は窓口に書かず、hq に新しく立てる「状況スレッド」へ流す。
 
-## 再同期の手順
+## 集計の手順
 
 1. [address-book.md](address-book.md) の住所録から repo 名と `作業一覧:` の `project` を得る。
-1. repo ごとに `list_memories(project: <project>, kind: "status")` を並べて呼び、`key: "t3-orchestrator"` の作業一覧を読む。
-1. 各作業一覧に載っている未完了の作業スレッドだけを対象に、`t3_thread_read({ threadId, limit: 3, runLimit: 1, maxCharsPerItem: 800 })` を並べて呼び、最新の状態を確かめる。
-1. [pending.md](pending.md) の台帳を実態に合わせ、行ごとに知らせスレッドのタイトルも [notice-thread.md](notice-thread.md) の「タイトル」の優先順位（`🔴` > `⏳` > `✅`）でそろえる。知らせスレッドは settle・archive しない。
-   - 元スレッドが利用者待ち: 行をその待ちのタグ・要約に、タイトルを同じタグの `🔴` にする（すでに同じなら変えない）。
-   - 元スレッドが利用者待ちでなくなり、作業が続いている: 行を `[回答済み]` にし、タイトルを `⏳ [進行中]` にする。
-   - 元スレッドが作業一覧にない（完了したか、元スレッドがオーケストレーター自身）: 元スレッドを上と同じ引数の `t3_thread_read` で 1 回だけ読む。利用者待ちが残っていれば、行をその待ちのタグ・要約に、タイトルを同じタグの `🔴` にする（すでに同じなら変えない）。元スレッドが作業中か、その知らせスレッドから頼まれた別の課題が作業一覧に未完了で残っていれば、`[回答済み]` と `⏳ [進行中]` にする。どちらもないと確かめられたときだけ、タイトルを `✅ [完成] <repo 名> | <要約>`（最後の報告が [本番反映] なら `✅ [本番反映]`）にしてから行を削除する。確かめられなければ行もタイトルも変えない。
-1. 台帳にない利用者待ち（`判断待ち`・`目視待ち`・`停止`、または質問・エラーで停止中）は知らせの本文がないため知らせスレッドを立てず、状況スレッドの「サブ窓口のないオーナー待ち」に載せる。
-1. 各 repo の作業一覧（`t3-orchestrator`）は書き換えない。
+1. repo ごとと窓口の分（`project: "global"`）の `list_memories(project, kind: "status")` を並べて呼び、`key: "t3-orchestrator"` の作業一覧を読む。書式は `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/ledger.md`。
+1. 載っている未完了の元スレッドだけを `t3_thread_read({ threadId, limit: 3, runLimit: 1, maxCharsPerItem: 800 })` で並べて読み、最新の状態を確かめる。
+1. オーケストレーターの作業一覧は書き換えない。スレッドの実態と食い違う行があれば、その repo のオーケストレーターだけに次を `t3_thread_send`（`mode: "queue"`・`freshContext: true`）で送り、作業一覧とタイトルを直させる。窓口の作業一覧の行は、`ledger.md` と `notice.md` に沿って窓口が直す。
+
+```markdown
+`~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を読んで対応する。
+
+[照合] <repo 名>
+- <行の要約> | <元スレッドの link> | 作業一覧: <状態> | 実態: <確かめた状態>
+```
 
 ## 状況スレッドへ流す
 
-1. 台帳で利用者待ちの行の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
-1. [notice-thread.md](notice-thread.md) の「新しく立てる」とモデル・`runtimeMode`・`projectId` の扱いだけを同じにして、`t3_thread_launch` で立てる（台帳には足さない）。
+1. 「未対応」には `知らせ:` のある行を載せる。その `サブ窓口:` の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
+1. `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/notice.md` の「新しく立てる」とモデル・`runtimeMode`・`projectId` の扱いだけを同じにして、`t3_thread_launch` で立てる（作業一覧には足さない）。
    - `title`: `[状況] <YYYY-MM-DD HH:mm> 全 repo`
    - `clientRequestId`: `status-<YYYYMMDDHHmm>`
    - `message`: 下の型
@@ -49,5 +51,5 @@
 ````
 
 1. 「未対応」は [判断] → [停止] → [目視] の順（同じタグ内は古い順）。0 件なら見出しの下に `なし` と書く。
-1. 「サブ窓口のないオーナー待ち」と「進行中」（`差し戻し中`・`進行中`）は、なければ節ごと省く。
+1. 「サブ窓口のないオーナー待ち」には、利用者待ち（`判断待ち`・`目視待ち`・`停止`、または質問・エラーで停止中）なのに `サブ窓口:` がない行を載せる。この節と「進行中」（`差し戻し中`・`進行中`）は、なければ節ごと省く。
 1. 作業一覧とスレッドの実態が食い違うときは、スレッドの実態を優先し食い違いを注記する。
