@@ -47,7 +47,7 @@
 1. `t3_thread_launch` で立てる。
    - `projectId`: 対象 repo のプロジェクト
    - `workspaceStrategy`: `{ "type": "root" }`
-   - `modelSelection`: `{ "provider": "<方針のプロバイダ>", "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
+   - `modelSelection`: `{ "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
    - `runtimeMode`: `"full-access"`
    - `title`: `<repo 名> オーケストレーター`
    - `clientRequestId`: `orchestrator-<repo 名>-<日付>`
@@ -59,7 +59,7 @@
 ```markdown
 `~/.agents/skills/kf-g-command-do-t3-orchestrator/SKILL.md` を読んで、このスレッドを <repo 名> のオーケストレーターにする。
 指示は窓口（threadId: "<窓口の threadId>"）から毎回 `freshContext: true` で届く。作業スレッドの知らせは窓口へ上げず、自分で hq の知らせスレッドへ流し、`[回答]` を直接受ける。
-<引き継ぎ時のみ: 前のオーケストレーター（threadId: "<前の threadId>"）から引き継ぐ。前の作業一覧（project: <前の 作業一覧:>）を project: <repo 名> へ移し、未完了スレッドへ報告先変更を伝える。>
+<引き継ぎ時のみ: 前のオーケストレーター（threadId: "<前の threadId>"）から引き継ぐ。前の作業一覧（project: <前の 作業一覧:>）を project: <repo 名> へ移し、未完了スレッドへ報告先変更を伝え、引き継いだ作業一覧の `サブ窓口:` へも `mode: "queue"`（`freshContext` なし）で新しい `回答の送り先:`（自分の `threadId`）を伝えたうえで、前のオーケストレーターを `t3_thread_organize({ threadId: "<前の threadId>", action: "settle" })` で閉じる。>
 
 ## 最初の指示
 <利用者の指示>

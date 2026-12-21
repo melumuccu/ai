@@ -11,7 +11,7 @@
 
 ## 探し方
 
-1. `t3_thread_list({ projectId: <住所録の hq:>, titleContains: "] <repo 名> | ", settled: false, limit: 20 })` で候補を挙げる。
+1. `t3_thread_list({ projectId: <住所録の hq:。なければ t3_project_list で title が hq のプロジェクトを探す>, titleContains: "] <repo 名> | ", settled: false, limit: 20 })` で候補を挙げる。
 1. 次は読まずに外す: いま立てた知らせスレッド、作業一覧のどれかの行の `サブ窓口:` に載っているもの、タイトルが `✅` か `⏳` で始まらないもの、`waitingForInput` が `true` のもの。
 1. 残った候補ごとに `t3_thread_read({ threadId, afterPosition: -1, limit: 1, runLimit: 1, maxCharsPerItem: 20000 })` で最初のメッセージを読む。
 

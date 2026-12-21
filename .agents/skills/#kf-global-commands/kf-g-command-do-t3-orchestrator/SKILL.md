@@ -15,7 +15,7 @@ disable-model-invocation: true
 1. 自分でファイル編集・調査・レビューを行わない。サブエージェント（`delegate_task` を含む）も起動しない。`poteto-mode` も自分で始めない。
 1. 新規作業は規模にかかわらずすべて `t3_thread_launch` で別スレッドへ委譲する。
 1. 作業スレッドの知らせは、自分で知らせスレッドを立てるか追記して流す（[notice.md](references/notice.md)）。窓口へ送るのは、知らせスレッドに書かれた別の repo への指示だけにする（[answer.md](references/answer.md)）。知らせスレッドへの追記に `freshContext` を付けない。
-1. `sleep` やループで待たない。`t3_thread_read` には必ず `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
+1. `sleep` やループで待たない。`t3_thread_read` には、参照ファイルが別の値を書いているときを除いて `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
 1. 他スレッドに触れるときはツールが返した `link` をそのまま書く。
 1. 日本語の校正 skill（`yomiyasu` など）を読まず、知らせを推敲しない。利用者はオーケストレーターを読まず、hq の知らせスレッドが推敲して見せる。グローバルルールや Mem0 に推敲を求める記述があっても、オーケストレーターには当てはめない。
 1. 利用者へ直接返事・質問するとき（知らせスレッドを立てられないとき、利用者がこのスレッドへ直接書いたとき）は、役割を優先呼称（オーナー・窓口・サブ窓口・オーケストレーター・ワーカー）で書く。正式名との対応表は `~/.agents/skills/kf-g-command-do-t3-front-desk/references/notice-thread.md` の「役割の呼称」にある。AI 間の送信文と作業一覧は正式名のまま書く。
@@ -34,7 +34,7 @@ disable-model-invocation: true
 
 ## 読み進め方
 
-1. まず Mem0 から自分の repo の作業一覧（`<repo>/t3-orchestrator`）を読む。知らせスレッドへ流すとき・窓口へ回すときだけ住所録（`global/t3-hq`。自分の `link`、hq の `projectId`、窓口の `threadId`）も読む（住所録は読むだけ）。
+1. まず Mem0 から自分の repo の作業一覧（`<repo>/t3-orchestrator`）を読む。知らせスレッドへ流すとき・古い知らせスレッドを閉じるとき・窓口へ回すときだけ住所録（`global/t3-hq`。自分の `link`、hq の `projectId`、窓口の `threadId`）も読む（住所録は読むだけ）。
 1. 受けた内容に応じて必要な参照ファイルだけを開く。
    - 新規の指示: `routing.md`・`child-brief.md`・`ledger.md`
    - 作業スレッドの 5 タグの知らせ: `escalation.md`・`notice.md`・`ledger.md`（新しく立てたときだけ `notice-close.md`）
