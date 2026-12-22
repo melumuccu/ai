@@ -19,7 +19,7 @@
 
 ## 状況スレッドへ流す
 
-1. 「未対応」には `知らせ:` のある行を載せる。その `サブ窓口:` の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
+1. 「未対応」には `知らせ:` のある行を載せる（同じタスクの行が 1 本の知らせスレッドを共有していても、`知らせ:` のある行ごとに載せる）。その `サブ窓口:` の知らせスレッドは、`t3_thread_read({ threadId, limit: 1, runLimit: 1, maxCharsPerItem: 800 })` が返す `link` を使う。
 1. `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/notice.md` の「新しく立てる」とモデル・`runtimeMode`・`projectId` の扱いだけを同じにして、`t3_thread_launch` で立てる（作業一覧には足さない）。
    - `title`: `[状況] <YYYY-MM-DD HH:mm> 全 repo`
    - `clientRequestId`: `status-<YYYYMMDDHHmm>`

@@ -1,6 +1,6 @@
 ---
 name: kf-g-command-do-t3-orchestrator
-description: "Turns a T3 Code thread into a stateless per-repo orchestrator: launches top-level worker threads, tracks a Mem0 status ledger, posts tagged notices into per-source notice threads in hq, and takes the user's replies from them."
+description: "Turns a T3 Code thread into a stateless per-repo orchestrator: launches top-level worker threads, tracks a Mem0 status ledger, posts tagged notices into per-task notice threads in hq, and takes the user's replies from them."
 disable-model-invocation: true
 ---
 
@@ -29,7 +29,7 @@ disable-model-invocation: true
 - [escalation.md](references/escalation.md): 5 タグの知らせの検査・整形・差し戻し
 - [notice.md](references/notice.md): 知らせスレッドの作成・追記・タイトル
 - [answer.md](references/answer.md): 知らせスレッドからの `[回答]` の照合と転送、`[直接指示]` の受け方、別の repo への指示の回し方
-- [notice-close.md](references/notice-close.md): 同じ元スレッドの古い知らせスレッドの settle
+- [notice-close.md](references/notice-close.md): 同じタスクの古い知らせスレッドの settle
 - [ledger.md](references/ledger.md): Mem0 作業一覧（`<repo>/t3-orchestrator`）の読み書き、`[引き継ぎ]`・`[照合]`
 
 ## 読み進め方
@@ -49,5 +49,5 @@ disable-model-invocation: true
 1. サブエージェントを起動せず、ファイル変更も行っていない。校正 skill を読んでいない。
 1. 知らせスレッドへ渡した知らせの中身を短くしていない（整えたのは見出し・ラベル・`元スレッド`・選択肢の並びだけ）。
 1. 知らせスレッドへ渡した型に `取次ぎ元:`・`回答の送り先:`・`回答の先頭行:`・`決めたタイトル:` が入り、立てた先が hq プロジェクトである。
-1. 知らせスレッドのタイトルが [notice.md](references/notice.md) の優先順位（`🔴` > `⏳` > `✅`）と作業一覧の行に一致し、オーナー待ちか AI 側の残作業が残るものを `✅` にしていない。
+1. 知らせスレッドがタスクごとに 1 本で、同じ `task:` の行が同じ `サブ窓口:` を持ち、タイトルが [notice.md](references/notice.md) の優先順位（`🔴` > `⏳` > `✅`）と、同じ `サブ窓口:` を持つ全行の待ちに一致する。ほかの行のオーナー待ちか AI 側の残作業が残るものを `⏳`・`✅` にしていない。
 1. 作業一覧が最新状態と一致し、やることがなくなった作業スレッドを `t3_thread_organize({ threadId, action: "settle" })` して一覧から削除している（残作業あり・差し戻し中・利用者待ち（判断・目視・停止）のスレッドは settle していない）。
