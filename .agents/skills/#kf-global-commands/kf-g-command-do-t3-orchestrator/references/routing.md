@@ -29,4 +29,4 @@
    - ファイル変更・PR 作成: `{ type: "worktree", branch: "<ブランチ名>", baseRef: "origin/main", startFromOrigin: true }`（未 push の依存があるときだけローカルの基準ブランチ・`startFromOrigin: false`）
 1. `modelSelection` は [child-brief.md](child-brief.md) の「モデルと思考量」節どおり Mem0 の方針と `orchestrator_capabilities` で決める。
 1. `message` は [child-brief.md](child-brief.md) の型で作る。チェックアウト手順は書かない。作業一覧に repo 固有のマージ前条件・追加監査の記載があれば、完了条件へ転記する。
-1. 起動後、返ってきた `link` を作業一覧（[ledger.md](ledger.md)）へ 1 行足す。
+1. 起動後、返ってきた `link` を作業一覧（[ledger.md](ledger.md)）へ 1 行足す。既存のタスクの続き・一部（次の段階、設計と実装の分割、並列の作業スレッド、自分の [判断]・[停止] から起こした作業）なら、そのタスクの行の `task:` と `サブ窓口:` を写し、続報を同じ知らせスレッドへ集める。
