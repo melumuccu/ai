@@ -230,6 +230,11 @@ class RebuildTest(Base):
             with self.subTest(secret=secret[:8]):
                 self.assertEqual(self.body_reason(secret), "secret-detected")
 
+    def test_rejects_secret_joined_after_rebuild(self):
+        token = "gh<!-- x -->p_" + "A" * 36
+        self.assertEqual(self.body_reason(token), "secret-detected")
+        self.assertEqual(self.body_reason("gh<meta name=x>p_" + "A" * 36), "secret-detected")
+
     def test_no_false_secret_on_task_names(self):
         self.write("53_x.html", "<html><body>20261226-model-availability-preflight task-availability-preflight</body></html>")
         self.assertEqual(len(self.run_urls(viewer("53_x.html"))["render"]), 1)
