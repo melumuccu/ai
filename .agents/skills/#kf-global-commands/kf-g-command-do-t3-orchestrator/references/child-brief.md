@@ -25,7 +25,7 @@
    | `reviewer` | 独立レビュー子・セキュリティ監査子（通常） |
    | `reviewerCritical` | 独立レビュー子・セキュリティ監査子（重大なセキュリティ・大規模な設計） |
 
-1. 値は候補の配列で、上ほど優先する。先頭から順に `orchestrator_capabilities` で `providerInstanceId`・`model`・option 名が使えるか確かめ、最初に使える候補の `providerInstanceId`・`model`・`options` を `delegate_task` の `target` か `t3_thread_launch` の `modelSelection`（`instanceId`・`model`・`options`）にそのまま写す。レビュー子・監査子は、作成者とモデル系列（`claude`・`gemini`・`gpt` など。プロバイダが同じでも系列で分ける）が違う最初の候補を採る。使える別系列の候補がなければ下の代用へ進む。
+1. 値は候補の配列で、上ほど優先する。先頭から順に `orchestrator_capabilities` で `providerInstanceId`・`model`・option 名・値が使えるか確かめ、最初に使える候補の `providerInstanceId`・`model`・`options` を `delegate_task` の `target` か `t3_thread_launch` の `modelSelection`（`instanceId`・`model`・`options`）にそのまま写す。レビュー子・監査子は、作成者とモデル系列（`claude`・`gemini`・`gpt` など。プロバイダが同じでも系列で分ける）が違う最初の候補を採る。使える別系列の候補がなければ下の代用へ進む。
 1. `mode: "inherit-parent"` の候補は `target`・`modelSelection` を省く（親と同じモデル、または T3 の既定。ただしレビュー子・監査子は除く。レビュー子・監査子は作成者と違う系統を `orchestrator_capabilities` から選び、その旨を記録する）。
 1. **代用**: どの候補も利用枠切れ・未接続・認証切れ・`orchestrator_capabilities` に出ない・起動失敗で使えないときは、利用者に確認せず、その時点で使えるモデルで代用して進める（調査系の作業は `effective.pstack.research`、それも使えなければ別系列・別プロバイダのなるべく新しい軽量モデル、実装系の作業は中級モデル。レビュー・監査は作成者と別系列を優先し、用意できなければ同じ系統の別モデル、それも無理なら同じモデルの新しいエージェント）。使えるモデルが皆無なら [停止] にする。
 1. **設定 API が届かないとき**（接続失敗・`operations` が無い・キーが無い）: `target`・`modelSelection` を省いて親と同じモデル（T3 の既定）で進める。ただしレビュー子・監査子は除く。レビュー子・監査子は作成者と違う系統を `orchestrator_capabilities` から選び、その旨を記録する。
