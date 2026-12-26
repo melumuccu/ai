@@ -73,7 +73,7 @@
 1. 作業したエージェントとは別に起動したエージェントを監査者にする。作業した会話の続きや、作業者自身の見直しは監査に数えない。
 1. 作成をサブエージェントへ任せたときは、指示を出した親エージェントも作業者側とみなし、監査者にしない。
 1. モデルの系統（`claude`、`gpt`、`gemini` など）が、成果物を書いたエージェントとも親エージェントとも違う監査者を優先する。用意できないときは同じ系統の別モデル、それも無理なら同じモデルの新しいエージェントにし、どれを使ったかを記録する。
-1. T3 Code では `delegate_task` で監査者を起動する。作業者と違う系統の `target` を `orchestrator_capabilities` から選ぶ。
+1. T3 Code では `delegate_task` で監査者を起動する。`target` は coding-ai ダッシュボードの設定 API `http://127.0.0.1:43112/api/settings`（`curl -sf --max-time 2` で取得）の `effective.operations.reviewer`（重大なセキュリティ・大規模な設計は `reviewerCritical`）の候補を上から見て、作業者と違う系統の最初の候補を `orchestrator_capabilities` で確かめて選ぶ。設定 API が届かない・使える候補がないときは、作業者と違う系統を `orchestrator_capabilities` から選び、その旨を記録する。
 1. 監査者は読むだけにし、ファイルを変えさせない。直すのは作業者の側で行う。
 
 ## 設計監査と HTML の分離

@@ -61,10 +61,10 @@
 
 ## 新しく立てる
 
-1. Mem0 の役割別モデル方針（`search_memory`、`project: "global"`、`query: "役割別モデル方針"`）で「知らせスレッド」のプロバイダ・モデル・思考量を引き、`orchestrator_capabilities` で使えることを確かめる。
+1. [child-brief.md](child-brief.md) の「モデルと思考量」節どおり、設定 API の `effective.operations.notice` から使える候補を決める。
 1. `t3_thread_launch` で立てる。
    - `projectId`: 住所録（`global/t3-hq`）の `窓口:` 行の `hq:`。なければ `t3_project_list` で `title` が `hq` のプロジェクトを探す。省くと自分の repo に立つため、必ず付ける
-   - `modelSelection`: `{ "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
+   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（`inherit-parent` の候補・設定 API が届かないときは省く）
    - `runtimeMode`: `"full-access"`
    - `title`: 決めたタイトル
    - `clientRequestId`: `notice-<元スレッドの短縮 ID>-<タグ名>-<YYYYMMDDHHmm>`（短縮 ID は元 `threadId` の最後の `:` より後ろの先頭 8 文字。`:` がなければ全体の先頭 8 文字）

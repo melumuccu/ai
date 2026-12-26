@@ -43,11 +43,11 @@
 ## オーケストレーターを立てる
 
 1. `t3_project_list` で対象 repo のプロジェクトを探す。なければ利用者に登録を頼む（窓口は登録しない）。
-1. Mem0 の役割別モデル方針（`search_memory`、`project: "global"`、`query: "役割別モデル方針"`）でオーケストレーターのプロバイダ・モデル・思考量を引き、`orchestrator_capabilities` でその `providerInstanceId` と思考量の option 名・値が使えることを確かめる。
+1. `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節どおり、設定 API の `effective.operations.orchestrator` から使える候補を決める。
 1. `t3_thread_launch` で立てる。
    - `projectId`: 対象 repo のプロジェクト
    - `workspaceStrategy`: `{ "type": "root" }`
-   - `modelSelection`: `{ "instanceId": "<確認した providerInstanceId>", "model": "<方針のモデル>", "options": { "<思考量の option 名>": "<方針の値>" } }`
+   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（`inherit-parent` の候補・設定 API が届かないときは省く）
    - `runtimeMode`: `"full-access"`
    - `title`: `<repo 名> オーケストレーター`
    - `clientRequestId`: `orchestrator-<repo 名>-<日付>`
