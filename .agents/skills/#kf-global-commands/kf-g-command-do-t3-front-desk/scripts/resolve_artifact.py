@@ -1,51 +1,109 @@
 #!/usr/bin/env python3
-"""サブ窓口が描画してよいアーティファクトを決める。
+"""サブ窓口が描画するアーティファクトの安全な写しを作る。
 
-知らせの **アーティファクト** の URL を引数で受け、描画してよい ~/artifacts 下の
-実体パスと、描画しない URL と理由を JSON で返す。ファイルの中身は出力しない。
+知らせの **アーティファクト** のビューワー URL を引数で受け、~/artifacts 下の実体を読み、
+許可したタグ・属性・CSS だけで組み立て直した写しを一時ディレクトリへ書く。
+描画するのはこの写しで、元のファイルは変えない。ファイルの中身は出力しない。
 
 使い方: python3 -I resolve_artifact.py '<URL>' ['<URL>' ...]
+出力: {"render": [{"url", "path", "source", "title"}], "skipped": [{"url", "reason"}]}
 """
 
 from __future__ import annotations
 
 import datetime
+import html
+import html.parser
 import json
+import os
 import pathlib
 import re
+import stat
 import sys
+import tempfile
 import urllib.parse
 
-VIEWER_HOST = "coding-ai-viewer.tailb3cfd6.ts.net"
-VIEWER_PATHS = ("/", "/index.html")
+VIEWER_URL = re.compile(r"^https://coding-ai-viewer\.tailb3cfd6\.ts\.net/\?file=([A-Za-z0-9%._~-]+)$")
+FILE_PATTERN = re.compile(r"^(?:(\d{4})/(0[1-9]|1[0-2])/)?([^/.][^/]{0,150}\.html)$")
 MAX_RENDERS = 3
 MAX_CHARS = 512_000
+TITLE_MAX = 200
 
-FILE_PATTERN = re.compile(r"^(?:(\d{4})/(0[1-9]|1[0-2])/)?([^/.][^/]*\.html)$")
-CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
-
-# ページを開いただけで動くもの・外へ通信するもの・ほかのファイルを読み込むもの
-ACTIVE_CONTENT = re.compile(
-    r"<script|<iframe|<object|<embed|<base\b|<link\b|<form\b|<meta[^>]*http-equiv"
-    r"|\son[a-z]+\s*=|javascript:|vbscript:|data:text/html|@import",
-    re.IGNORECASE,
-)
-RESOURCE_REFS = re.compile(
-    r"""(?:\s(?:src|srcset|xlink:href|poster|background)\s*=\s*["']?([^"'\s>]*))"""
-    r"""|(?:<(?:image|use|feimage)\b[^>]*?\shref\s*=\s*["']?([^"'\s>]*))"""
-    r"""|(?:url\(\s*["']?([^"')]*))""",
-    re.IGNORECASE,
-)
+CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 SECRET_PATTERNS = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----"
     r"|\bgh[pousr]_[A-Za-z0-9]{36}"
     r"|\bgithub_pat_[A-Za-z0-9_]{20,}"
     r"|\bya29\.[0-9A-Za-z_-]{20,}"
-    r"|\bAKIA[0-9A-Z]{16}"
+    r"|\bA[KS]IA[0-9A-Z]{16}"
     r"|\bAIza[0-9A-Za-z_-]{35}"
     r"|\bsk-[A-Za-z0-9_-]{20,}"
     r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"
+    r"|\btskey-[a-z]+-[A-Za-z0-9-]{10,}"
+    r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"
     r"|\"private_key\"\s*:",
+)
+
+# 動くもの・ほかを読み込むもの・入力欄。1 つでもあれば描画しない。
+# meta などそのほかの許可外のタグは書き出さずに落とす（文字コードは写しの先頭で utf-8 に固定する）。
+DANGEROUS_TAGS = {
+    "script", "iframe", "frame", "frameset", "object", "embed", "applet", "base", "link",
+    "form", "input", "button", "textarea", "select", "portal", "fencedframe", "noscript",
+    "template", "xmp", "noembed", "noframes", "plaintext", "foreignobject", "animate", "set",
+    "animatemotion", "animatetransform", "math", "audio", "video", "source", "track",
+    "canvas", "dialog", "slot",
+}
+VOID_TAGS = {"br", "hr", "img", "col", "wbr"}
+HTML_TAGS = {
+    "html", "head", "body", "title", "style", "div", "span", "p", "br", "hr", "wbr",
+    "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption", "colgroup", "col",
+    "strong", "b", "em", "i", "u", "s", "small", "sub", "sup", "code", "pre", "kbd", "samp",
+    "blockquote", "q", "cite", "a", "img", "figure", "figcaption", "section", "article",
+    "header", "footer", "nav", "main", "aside", "details", "summary", "mark", "abbr", "time",
+    "del", "ins", "label", "center", "font",
+}
+SVG_TAGS = {
+    "svg", "g", "defs", "symbol", "use", "path", "rect", "circle", "ellipse", "line",
+    "polyline", "polygon", "text", "tspan", "marker", "lineargradient", "radialgradient",
+    "stop", "clippath", "mask", "pattern", "desc",
+}
+ALLOWED_TAGS = HTML_TAGS | SVG_TAGS
+
+GLOBAL_ATTRS = {"class", "id", "title", "lang", "dir", "role", "style", "hidden", "tabindex"}
+HTML_ATTRS = {
+    "colspan", "rowspan", "scope", "headers", "width", "height", "align", "valign", "alt",
+    "open", "start", "reversed", "type", "datetime", "cellpadding", "cellspacing", "border",
+    "span", "target", "rel", "href", "src", "loading", "color", "size", "face", "value",
+}
+SVG_ATTRS = {
+    "viewbox", "xmlns", "xmlns:xlink", "version", "preserveaspectratio", "x", "y", "x1", "y1",
+    "x2", "y2", "cx", "cy", "r", "rx", "ry", "d", "points", "fill", "fill-opacity", "fill-rule",
+    "stroke", "stroke-width", "stroke-dasharray", "stroke-dashoffset", "stroke-linecap",
+    "stroke-linejoin", "stroke-opacity", "stroke-miterlimit", "opacity", "transform",
+    "text-anchor", "dominant-baseline", "alignment-baseline", "font-size", "font-family",
+    "font-weight", "font-style", "letter-spacing", "word-spacing", "dx", "dy", "rotate",
+    "offset", "stop-color", "stop-opacity", "gradientunits", "gradienttransform",
+    "markerwidth", "markerheight", "markerunits", "refx", "refy", "orient", "clip-path",
+    "clippathunits", "clip-rule", "mask", "marker-start", "marker-mid", "marker-end",
+    "xlink:href", "patternunits", "patterncontentunits", "patterntransform", "vector-effect",
+    "shape-rendering", "visibility", "display", "textlength", "lengthadjust", "spreadmethod",
+    "fx", "fy", "fr", "paint-order", "text-decoration", "baseline-shift", "maskunits",
+    "maskcontentunits",
+}
+ALLOWED_ATTRS = GLOBAL_ATTRS | HTML_ATTRS | SVG_ATTRS
+ATTR_NAME = re.compile(r"^(?:aria-[a-z-]+|data-[a-z0-9-]+)$")
+
+RASTER_DATA_URI = re.compile(r"^data:image/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$")
+LINK_HREF = re.compile(r"^(?:https?://|mailto:|#)", re.IGNORECASE)
+FRAGMENT_REF = re.compile(r"^#[A-Za-z0-9_-]+$")
+CSS_URL = re.compile(r"url\(", re.IGNORECASE)
+CSS_FRAGMENT_URL = re.compile(r"url\(\s*(['\"]?)#[A-Za-z0-9_-]+\1\s*\)", re.IGNORECASE)
+CSS_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
+CSS_FORBIDDEN = re.compile(
+    r"\\|<|&|@import|@namespace|expression\s*\(|javascript:|(?<![-\w])behavior\s*:|-moz-binding"
+    r"|(?:-webkit-)?(?:image-set|image|cross-fade|element|paint)\s*\(|src\s*\(",
+    re.IGNORECASE,
 )
 
 
@@ -53,21 +111,119 @@ class Skip(Exception):
     pass
 
 
+def check_css(css: str) -> str:
+    if "/*" in CSS_COMMENT.sub("", css):
+        raise Skip("unsafe-css")
+    css = CSS_COMMENT.sub("", css)
+    if CSS_FORBIDDEN.search(css):
+        raise Skip("unsafe-css")
+    if len(CSS_URL.findall(css)) != len(CSS_FRAGMENT_URL.findall(css)):
+        raise Skip("unsafe-css")
+    return css
+
+
+def check_attr(tag: str, name: str, value: str) -> str:
+    if name.startswith("on"):
+        raise Skip("active-content")
+    if name == "style":
+        return check_css(value)
+    if CSS_URL.search(value):
+        return check_css(value)
+    if name in ("href", "xlink:href"):
+        if re.search(r"[\x00-\x20\x7f]", value):
+            raise Skip("unsafe-link")
+        if tag == "a" and LINK_HREF.match(value):
+            return value
+        if tag != "a" and FRAGMENT_REF.match(value):
+            return value
+        raise Skip("unsafe-link")
+    if name == "src":
+        if tag == "img" and RASTER_DATA_URI.match(value):
+            return value
+        raise Skip("external-resource")
+    if re.search(r"\b(?:javascript|vbscript|data|file)\s*:", value, re.IGNORECASE):
+        raise Skip("unsafe-link")
+    return value
+
+
+class Rebuilder(html.parser.HTMLParser):
+    """許可したものだけを、エスケープし直して書き出す。"""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.out: list[str] = ['<!doctype html>\n<meta charset="utf-8">\n']
+        self.in_style = False
+
+    def emit_tag(self, tag: str, attrs, closing: bool) -> None:
+        if tag in DANGEROUS_TAGS:
+            raise Skip("active-content")
+        for name, _ in attrs:
+            if name.startswith("on"):
+                raise Skip("active-content")
+        if tag not in ALLOWED_TAGS:
+            return
+        parts = [tag]
+        for name, value in attrs:
+            if name not in ALLOWED_ATTRS and not ATTR_NAME.match(name):
+                continue
+            value = check_attr(tag, name, value or "")
+            parts.append(f'{name}="{html.escape(value, quote=True)}"')
+        self.out.append("<" + " ".join(parts) + (" />" if closing else ">"))
+        if tag == "style" and not closing:
+            self.in_style = True
+
+    def handle_starttag(self, tag, attrs):
+        self.emit_tag(tag, attrs, closing=False)
+
+    def handle_startendtag(self, tag, attrs):
+        self.emit_tag(tag, attrs, closing=True)
+
+    def handle_endtag(self, tag):
+        if tag in DANGEROUS_TAGS:
+            raise Skip("active-content")
+        if tag == "style":
+            self.in_style = False
+        if tag in ALLOWED_TAGS and tag not in VOID_TAGS:
+            self.out.append(f"</{tag}>")
+
+    def handle_data(self, data):
+        if self.in_style:
+            self.out.append(check_css(data))
+        else:
+            self.out.append(html.escape(data, quote=False))
+
+    def handle_pi(self, data):
+        raise Skip("active-content")
+
+    def unknown_decl(self, data):
+        raise Skip("active-content")
+
+
+def rebuild(text: str) -> str:
+    if CONTROL_CHARS.search(text):
+        raise Skip("control-chars")
+    if SECRET_PATTERNS.search(text) or SECRET_PATTERNS.search(html.unescape(text)):
+        raise Skip("secret-detected")
+    parser = Rebuilder()
+    parser.feed(text)
+    parser.close()
+    if parser.in_style:
+        raise Skip("unsafe-css")
+    result = "".join(parser.out)
+    if len(result) > MAX_CHARS:
+        raise Skip("too-large")
+    return result
+
+
 def decode_file_param(url: str) -> str:
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme != "https" or parts.netloc != VIEWER_HOST:
-        raise Skip("not-viewer-url")
-    if parts.path not in VIEWER_PATHS:
+    match = VIEWER_URL.match(url)
+    if not match:
         raise Skip("not-viewer-url")
     try:
-        params = urllib.parse.parse_qs(parts.query, strict_parsing=True)
-    except ValueError:
-        raise Skip("bad-query") from None
-    values = params.get("file", [])
-    if len(values) != 1:
-        raise Skip("bad-query")
-    value = values[0]
-    if "%" in value or "\\" in value or ".." in value or CONTROL_CHARS.search(value):
+        value = urllib.parse.unquote(match.group(1), errors="strict")
+    except UnicodeDecodeError:
+        raise Skip("bad-file-param") from None
+    if "%" in value or "\\" in value or ".." in value or CONTROL_CHARS.search(value) or "\n" in value:
         raise Skip("bad-file-param")
     if not FILE_PATTERN.match(value):
         raise Skip("bad-file-param")
@@ -92,54 +248,62 @@ def locate(root: pathlib.Path, value: str, today: datetime.date) -> pathlib.Path
     return matches[0]
 
 
-def check_content(text: str) -> None:
-    if SECRET_PATTERNS.search(text):
-        raise Skip("secret-detected")
-    if ACTIVE_CONTENT.search(text):
-        raise Skip("active-content")
-    for match in RESOURCE_REFS.finditer(text):
-        ref = next((g for g in match.groups() if g is not None), "").strip()
-        if ref.startswith("#") or ref.lower().startswith("data:image/"):
-            continue
-        raise Skip("external-resource")
+def read_source(path: pathlib.Path) -> str:
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        raise Skip("unreadable") from None
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise Skip("outside-artifacts")
+        if info.st_size > MAX_CHARS * 4:
+            raise Skip("too-large")
+        data = handle.read(MAX_CHARS * 4 + 1)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Skip("unreadable") from None
+    if len(text) > MAX_CHARS:
+        raise Skip("too-large")
+    return text
 
 
-def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> pathlib.Path:
+def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pathlib.Path, str]:
     value = decode_file_param(url)
     try:
         path = locate(root, value, today).resolve(strict=True)
     except FileNotFoundError:
         raise Skip("not-found") from None
-    if not path.is_relative_to(root) or not path.is_file() or path.suffix != ".html":
-        raise Skip("outside-artifacts")
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    except (OSError, RuntimeError):
         raise Skip("unreadable") from None
-    if len(text) > MAX_CHARS:
-        raise Skip("too-large")
-    check_content(text)
-    return path
+    if not path.is_relative_to(root) or path.suffix != ".html":
+        raise Skip("outside-artifacts")
+    return path, rebuild(read_source(path))
 
 
-def resolve(urls: list[str], root: pathlib.Path, today: datetime.date) -> dict:
+def resolve(urls: list[str], root: pathlib.Path, today: datetime.date, out_dir: pathlib.Path) -> dict:
     root = root.resolve()
     render: list[dict] = []
     skipped: list[dict] = []
     seen: set[pathlib.Path] = set()
     for url in urls:
         try:
-            path = resolve_one(url, root, today)
+            source, rebuilt = resolve_one(url, root, today)
         except Skip as skip:
             skipped.append({"url": url, "reason": str(skip)})
             continue
-        if path in seen:
+        if source in seen:
             continue
         if len(render) >= MAX_RENDERS:
             skipped.append({"url": url, "reason": "over-limit"})
             continue
-        seen.add(path)
-        render.append({"path": str(path), "fileName": path.name})
+        seen.add(source)
+        copy = out_dir / f"{len(render) + 1}.html"
+        fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(rebuilt)
+        render.append({"url": url, "path": str(copy), "source": str(source), "title": source.name[:TITLE_MAX]})
     return {"render": render, "skipped": skipped}
 
 
@@ -147,7 +311,8 @@ def main(argv: list[str]) -> int:
     if not argv:
         print("usage: resolve_artifact.py '<URL>' ['<URL>' ...]", file=sys.stderr)
         return 2
-    result = resolve(argv, pathlib.Path.home() / "artifacts", datetime.date.today())
+    out_dir = pathlib.Path(tempfile.mkdtemp(prefix="kf-artifact-render-"))
+    result = resolve(argv, pathlib.Path.home() / "artifacts", datetime.date.today(), out_dir)
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
