@@ -1,4 +1,6 @@
+import contextlib
 import datetime
+import io
 import importlib.machinery
 import importlib.util
 import os
@@ -235,6 +237,80 @@ class RebuildTest(Base):
     def test_text_with_url_word_is_not_css(self):
         self.write("53_x.html", "<html><body><p>実在しない URL(<code>https://x.invalid</code>)</p></body></html>")
         self.assertEqual(len(self.run_urls(viewer("53_x.html"))["render"]), 1)
+
+    def test_self_closing_style_is_still_checked(self):
+        for body in [
+            '<style/>body{background:url(https://evil.example/a.png)}</style>',
+            '<style />@import "https://evil.example/a.css";</style>',
+            '<svg><style/>a{background:url(https://evil.example/x)}</style></svg>',
+            '<style/>a{}',
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "unsafe-css")
+
+    def test_self_closing_style_with_safe_css_is_kept_as_start_tag(self):
+        out = ra.rebuild("<html><head><style/>body{color:red}</style></head><body>x</body></html>")
+        self.assertIn("<style>body{color:red}</style>", out)
+        self.assertNotIn("/>", out)
+
+    def test_html_elements_never_written_self_closing(self):
+        out = ra.rebuild('<div/><br/><span class="a"/><svg><rect width="1" height="1"/></svg>')
+        self.assertIn("<div>", out)
+        self.assertIn("<br>", out)
+        self.assertIn('<span class="a">', out)
+        self.assertIn('<rect width="1" height="1" />', out)
+        self.assertNotIn("<div />", out)
+        self.assertNotIn("<br />", out)
+
+    def test_style_split_across_chunks_is_checked_whole(self):
+        parser = ra.Rebuilder()
+        parser.feed("<style>body{background:ur")
+        with self.assertRaises(ra.Skip):
+            parser.feed("l(https://evil.example/a.png)}</style>")
+
+    def test_svg_presentation_attrs_checked_as_css(self):
+        for body in [
+            '<svg><rect fill="u\\72l(https://evil.example/x)"/></svg>',
+            '<svg><rect mask="image-set(\'https://evil.example/x\' 1x)"/></svg>',
+            '<svg><text font-family="a;@import x">t</text></svg>',
+            '<svg><rect clip-path="url(https://evil.example/x)"/></svg>',
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "unsafe-css")
+
+    def test_href_checked_before_css_url(self):
+        self.assertEqual(self.body_reason('<a href="data:text/html;base64,PHA+url(#a)">x</a>'), "unsafe-link")
+
+    def test_links_get_noopener(self):
+        out = ra.rebuild('<a href="https://example.com/" rel="opener" target="_blank">x</a>')
+        self.assertIn('rel="noopener noreferrer"', out)
+        self.assertNotIn('rel="opener"', out)
+        self.assertEqual(out.count("rel="), 1)
+
+    def test_output_rechecked_for_control_chars(self):
+        self.assertNotRegex(ra.rebuild("<p>a&#1;b&#x7f;c&#27;</p>"), ra.CONTROL_CHARS)
+        original = ra.Rebuilder.handle_data
+        ra.Rebuilder.handle_data = lambda parser, data: parser.out.append("\x1b")
+        try:
+            with self.assertRaises(ra.Skip) as caught:
+                ra.rebuild("<p>x</p>")
+        finally:
+            ra.Rebuilder.handle_data = original
+        self.assertEqual(str(caught.exception), "control-chars")
+
+    def test_empty_out_dir_removed_when_nothing_rendered(self):
+        made = []
+        real = ra.tempfile.mkdtemp
+        def fake(**kwargs):
+            made.append(pathlib.Path(real(dir=self.tmp.name, **kwargs)))
+            return str(made[-1])
+        ra.tempfile.mkdtemp = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ra.main(["https://evil.example/?file=x.html"])
+        finally:
+            ra.tempfile.mkdtemp = real
+        self.assertFalse(made[0].exists())
 
 
 if __name__ == "__main__":

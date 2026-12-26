@@ -93,6 +93,9 @@ SVG_ATTRS = {
     "maskcontentunits",
 }
 ALLOWED_ATTRS = GLOBAL_ATTRS | HTML_ATTRS | SVG_ATTRS
+# SVG ではこれらの値を CSS として読むことがあるため、値をいつも CSS として検査する。
+CSS_VALUE_ATTRS = (SVG_ATTRS | {"width", "height"}) - {"xlink:href", "xmlns", "xmlns:xlink", "version"}
+LINK_REL = "noopener noreferrer"
 ATTR_NAME = re.compile(r"^(?:aria-[a-z-]+|data-[a-z0-9-]+)$")
 
 RASTER_DATA_URI = re.compile(r"^data:image/(?:png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$")
@@ -126,10 +129,6 @@ def check_css(css: str) -> str:
 def check_attr(tag: str, name: str, value: str) -> str:
     if name.startswith("on"):
         raise Skip("active-content")
-    if name == "style":
-        return check_css(value)
-    if CSS_URL.search(value):
-        return check_css(value)
     if name in ("href", "xlink:href"):
         if re.search(r"[\x00-\x20\x7f]", value):
             raise Skip("unsafe-link")
@@ -142,6 +141,8 @@ def check_attr(tag: str, name: str, value: str) -> str:
         if tag == "img" and RASTER_DATA_URI.match(value):
             return value
         raise Skip("external-resource")
+    if name == "style" or name in CSS_VALUE_ATTRS or CSS_URL.search(value):
+        value = check_css(value)
     if re.search(r"\b(?:javascript|vbscript|data|file)\s*:", value, re.IGNORECASE):
         raise Skip("unsafe-link")
     return value
@@ -154,6 +155,7 @@ class Rebuilder(html.parser.HTMLParser):
         super().__init__(convert_charrefs=True)
         self.out: list[str] = ['<!doctype html>\n<meta charset="utf-8">\n']
         self.in_style = False
+        self.style_text: list[str] = []
 
     def emit_tag(self, tag: str, attrs, closing: bool) -> None:
         if tag in DANGEROUS_TAGS:
@@ -161,17 +163,28 @@ class Rebuilder(html.parser.HTMLParser):
         for name, _ in attrs:
             if name.startswith("on"):
                 raise Skip("active-content")
+        if self.in_style:
+            raise Skip("unsafe-css")
         if tag not in ALLOWED_TAGS:
             return
         parts = [tag]
         for name, value in attrs:
             if name not in ALLOWED_ATTRS and not ATTR_NAME.match(name):
                 continue
+            if tag == "a" and name == "rel":
+                continue
             value = check_attr(tag, name, value or "")
             parts.append(f'{name}="{html.escape(value, quote=True)}"')
-        self.out.append("<" + " ".join(parts) + (" />" if closing else ">"))
-        if tag == "style" and not closing:
+        if tag == "a":
+            parts.append(f'rel="{LINK_REL}"')
+        # HTML の要素で `/>` が閉じるのは SVG の中だけ。HTML の要素はブラウザと同じく開始タグとして書き出す。
+        self_closing = closing and tag in SVG_TAGS
+        self.out.append("<" + " ".join(parts) + (" />" if self_closing else ">"))
+        if tag == "style":
             self.in_style = True
+            if closing:
+                # `<style />` のあとも、ブラウザは `</style>` までを CSS として読む。
+                self.set_cdata_mode("style")
 
     def handle_starttag(self, tag, attrs):
         self.emit_tag(tag, attrs, closing=False)
@@ -182,14 +195,18 @@ class Rebuilder(html.parser.HTMLParser):
     def handle_endtag(self, tag):
         if tag in DANGEROUS_TAGS:
             raise Skip("active-content")
-        if tag == "style":
+        if tag == "style" and self.in_style:
+            self.out.append(check_css("".join(self.style_text)))
+            self.style_text = []
             self.in_style = False
+        elif self.in_style:
+            raise Skip("unsafe-css")
         if tag in ALLOWED_TAGS and tag not in VOID_TAGS:
             self.out.append(f"</{tag}>")
 
     def handle_data(self, data):
         if self.in_style:
-            self.out.append(check_css(data))
+            self.style_text.append(data)
         else:
             self.out.append(html.escape(data, quote=False))
 
@@ -211,6 +228,10 @@ def rebuild(text: str) -> str:
     if parser.in_style:
         raise Skip("unsafe-css")
     result = "".join(parser.out)
+    if CONTROL_CHARS.search(result):
+        raise Skip("control-chars")
+    if SECRET_PATTERNS.search(result) or SECRET_PATTERNS.search(html.unescape(result)):
+        raise Skip("secret-detected")
     if len(result) > MAX_CHARS:
         raise Skip("too-large")
     return result
@@ -324,6 +345,8 @@ def main(argv: list[str]) -> int:
         return 2
     out_dir = pathlib.Path(tempfile.mkdtemp(prefix="kf-artifact-render-"))
     result = resolve(argv, pathlib.Path.home() / "artifacts", datetime.date.today(), out_dir)
+    if not result["render"]:
+        out_dir.rmdir()
     print(json.dumps(result, ensure_ascii=False))
     return 0
 
