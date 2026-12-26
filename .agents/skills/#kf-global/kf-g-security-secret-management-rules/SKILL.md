@@ -33,7 +33,7 @@ description: "Personal-project secret rules: single GCP Secret Manager vault, .e
 1. 環境変数を追加・更新・廃止するとき → `.env.example` と型定義だけを更新し、[references/ai-isolation-and-wrapper.md](references/ai-isolation-and-wrapper.md) の形式で人間向け `gsec` コマンドと後処理手順を返す
 1. チャットへの実値誤貼付や実値ファイル・`gcloud` 認証の露出を検知したとき → 即座に作業を止め、[references/ai-isolation-and-wrapper.md](references/ai-isolation-and-wrapper.md) の是正手順を返す
 1. ローカルの認証情報の置き場（鍵ファイル、トークン、`.env` の展開先）を決めるとき → [references/local-credentials.md](references/local-credentials.md) の優先順で案を作る
-1. 設計・レビュー・変更を人へ出す前に、`kf-g-security-independent-audit-rules` に沿って別エージェントの監査と指摘の改善を済ませる
+1. `kf-g-security-independent-audit-rules` に沿って、設計は設計メモで設計監査を通してからオーナー向け HTML を作って設計 OK を得、実装・設定変更はコードレビュー後に実装監査を通す（設計でも PR でもない秘密の手順書・漏れ調査結果などは人へ出す前に監査する）。オーナー向け HTML とチャットには通過済みの監査経緯を載せず、残るリスク・トレードオフと条件を満たすときのみ「独立監査済み」バッジを載せる
 1. 下記「最終チェック」で完了判定する
 
 ## 最終チェック
@@ -44,4 +44,4 @@ description: "Personal-project secret rules: single GCP Secret Manager vault, .e
 1. シークレット単位の `roles/secretmanager.secretAccessor`、OIDC 鍵レス認証、デプロイ・起動・明示同期のみの取得頻度を満たしているか
 1. AI の操作範囲をスキーマ更新に限定し、人間への引き継ぎを `gsec` 呼び出し形式と後処理リマインド（旧バージョン破棄・反映先残留キー削除）で返しているか
 1. ローカルに平文の秘密やサービスアカウント鍵ファイルを置く案を推奨しておらず、[references/local-credentials.md](references/local-credentials.md) の優先順に沿っているか
-1. 人へ出す前に、別エージェントの監査と指摘の改善が済んでいるか
+1. `kf-g-security-independent-audit-rules` に沿って、設計は設計メモで設計監査→HTML→設計 OK、実装・設定変更はコードレビュー後に実装監査（資料単体は人へ出す前に監査）と指摘の改善が済み、オーナー向け HTML・チャットに通過済みの監査経緯を載せていないか
