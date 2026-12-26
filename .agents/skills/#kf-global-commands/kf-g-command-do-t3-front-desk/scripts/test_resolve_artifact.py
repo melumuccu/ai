@@ -1,0 +1,322 @@
+import contextlib
+import datetime
+import io
+import importlib.machinery
+import importlib.util
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+import urllib.parse
+
+sys.dont_write_bytecode = True
+SCRIPT = pathlib.Path(__file__).resolve().parent / "resolve_artifact.py"
+loader = importlib.machinery.SourceFileLoader("resolve_artifact", str(SCRIPT))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+ra = importlib.util.module_from_spec(spec)
+loader.exec_module(ra)
+
+TODAY = datetime.date(2026, 12, 26)
+HOST = "coding-ai-viewer.tailb3cfd6.ts.net"
+PAGE = """<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>資料 &amp; 比較</title><style>:root{--primary:#2563eb}body{background:url(#g);scroll-behavior:smooth;overscroll-behavior:contain}</style></head>
+<body><!-- メモ --><h1 class="hero">見出し</h1><a href="https://example.com/" target="_blank">外部</a>
+<img alt="図" src="data:image/png;base64,iVBORw0KGgo=">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient></defs>
+<rect width="10" height="10" fill="url(#g)" style="stroke:#000"/><use href="#g"/><text x="1" y="5">a &lt; b</text></svg></body></html>"""
+
+
+def viewer(file_value: str) -> str:
+    return f"https://{HOST}/?file={urllib.parse.quote(file_value, safe='')}"
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = pathlib.Path(self.tmp.name)
+        self.root = base / "artifacts"
+        self.out = base / "out"
+        self.out.mkdir()
+        for month in ("2026/12", "2026/11", "2026/06"):
+            (self.root / month).mkdir(parents=True)
+        self.write("43_資料.html")
+        self.write("2026/12/38_評価.html")
+        self.write("2026/11/10_先月.html")
+        self.write("2026/06/01_昔.html")
+        self.outside = base / "secret.html"
+        self.outside.write_text(PAGE, encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, rel: str, text: str = PAGE) -> pathlib.Path:
+        path = self.root / rel
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def run_urls(self, *urls):
+        return ra.resolve(list(urls), self.root, TODAY, self.out)
+
+    def reason(self, url):
+        result = self.run_urls(url)
+        self.assertEqual(result["render"], [])
+        return result["skipped"][0]["reason"]
+
+    def body_reason(self, body):
+        self.write("50_x.html", f"<html><body>{body}</body></html>")
+        return self.reason(viewer("50_x.html"))
+
+
+class ResolveTest(Base):
+    def test_top_level_and_archived(self):
+        result = self.run_urls(viewer("43_資料.html"), viewer("2026/12/38_評価.html"))
+        self.assertEqual([r["title"] for r in result["render"]], ["43_資料.html", "38_評価.html"])
+        self.assertEqual(result["skipped"], [])
+        for item in result["render"]:
+            self.assertTrue(pathlib.Path(item["path"]).is_relative_to(self.out))
+            self.assertEqual(oct(os.stat(item["path"]).st_mode & 0o777), "0o600")
+        self.assertEqual((self.root / "43_資料.html").read_text(encoding="utf-8"), PAGE)
+
+    def test_archived_after_notice_found_in_recent_months(self):
+        self.assertEqual(self.run_urls(viewer("10_先月.html"))["render"][0]["title"], "10_先月.html")
+
+    def test_old_archive_not_matched(self):
+        self.assertEqual(self.reason(viewer("01_昔.html")), "not-found")
+
+    def test_ambiguous_recent_match_skipped(self):
+        self.write("2026/12/10_先月.html")
+        self.assertEqual(self.reason(viewer("10_先月.html")), "not-found")
+
+    def test_rejects_non_viewer_urls(self):
+        for url in [
+            f"https://evil.example/?file=43.html",
+            f"https://{HOST}@evil.example/?file=43.html",
+            f"https://{HOST}:8443/?file=43.html",
+            f"http://{HOST}/?file=43.html",
+            f"https://{HOST}/api?file=43.html",
+            f"https://{HOST}/index.html?file=43.html",
+            viewer("43_資料.html") + "&x=1",
+            viewer("43_資料.html") + "#top",
+            f"https://{HOST}/?file=43_資料.html",
+            f"https://{HOST}/?file=a'$(id).html",
+            f"https://{HOST}/?file=a\\",
+            "file:///etc/hosts",
+            str(self.root / "43_資料.html"),
+        ]:
+            with self.subTest(url=url):
+                self.assertEqual(self.reason(url), "not-viewer-url")
+
+    def test_rejects_traversal_and_odd_names(self):
+        for value in ["../secret.html", "/etc/passwd.html", "2026/12/../../../secret.html",
+                      "%2e%2e%2fsecret.html", ".hidden.html", "a\\b.html", "43_資料.txt",
+                      "2026/13/x.html", "x/y.html", "a\nb.html", "a" * 200 + ".html"]:
+            with self.subTest(value=value[:30]):
+                self.assertEqual(self.reason(viewer(value)), "bad-file-param")
+
+    def test_rejects_symlink_out_of_root(self):
+        os.symlink(self.outside, self.root / "99_link.html")
+        self.assertEqual(self.reason(viewer("99_link.html")), "outside-artifacts")
+
+    def test_rejects_symlinked_month_dir_out_of_root(self):
+        target = pathlib.Path(self.tmp.name) / "elsewhere"
+        target.mkdir()
+        (target / "05_x.html").write_text(PAGE, encoding="utf-8")
+        (self.root / "2026" / "10").symlink_to(target)
+        self.assertEqual(self.reason(viewer("2026/10/05_x.html")), "outside-artifacts")
+
+    def test_symlink_loop_is_skipped(self):
+        os.symlink(self.root / "97_loop.html", self.root / "98_loop.html")
+        os.symlink(self.root / "98_loop.html", self.root / "97_loop.html")
+        self.assertIn(self.reason(viewer("98_loop.html")), {"unreadable", "not-found"})
+
+    def test_too_large(self):
+        self.write("54_x.html", "<html>" + "a" * ra.MAX_CHARS + "</html>")
+        self.assertEqual(self.reason(viewer("54_x.html")), "too-large")
+
+    def test_dedupe_and_limit(self):
+        for i in range(55, 59):
+            self.write(f"{i}_x.html")
+        urls = [viewer("43_資料.html"), viewer("43_資料.html")] + [viewer(f"{i}_x.html") for i in range(55, 59)]
+        result = self.run_urls(*urls)
+        self.assertEqual(len(result["render"]), ra.MAX_RENDERS)
+        self.assertEqual([s["reason"] for s in result["skipped"]], ["over-limit", "over-limit"])
+
+
+class RebuildTest(Base):
+    def test_rebuilt_page_keeps_layout_and_drops_meta_and_comments(self):
+        out = ra.rebuild(PAGE)
+        self.assertTrue(out.startswith('<!doctype html>\n<meta charset="utf-8">'))
+        self.assertEqual(out.count("<meta"), 1)
+        self.assertNotIn("メモ", out)
+        for kept in ['<h1 class="hero">', 'fill="url(#g)"', '<use href="#g" />', "a &lt; b",
+                     "資料 &amp; 比較", 'href="https://example.com/"', "scroll-behavior:smooth"]:
+            self.assertIn(kept, out)
+
+    def test_rejects_active_content(self):
+        for body in [
+            "<script>console.log(1)</script>", "<img src=x onerror=alert(1)>",
+            '<svg/onload="fetch(1)">', '<details open=""ontoggle="x()">', "<SCRIPT>x</SCRIPT>",
+            '<iframe srcdoc="x"></iframe>', '<link rel=stylesheet href="https://cdn.example/a.css">',
+            "<form><button>x</button></form>", "<svg><foreignObject></foreignObject></svg>",
+            '<svg><animate attributeName="href" to="javascript:alert(1)"/></svg>',
+            "<svg><set attributeName=x to=y /></svg>", "<template><img></template>",
+            "<?xml-stylesheet href='x'?>", "<![CDATA[x]]>", "<noscript>x</noscript>",
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "active-content")
+
+    def test_rejects_unsafe_links_and_resources(self):
+        cases = {
+            '<a href="&#106;avascript:alert(1)">x</a>': "unsafe-link",
+            '<a href=" javascript:alert(1)">x</a>': "unsafe-link",
+            '<a href="data:text/html,x">x</a>': "unsafe-link",
+            '<svg><image href="https://evil.example/a.png"/></svg>': None,
+            '<svg><use href="https://evil.example/a.svg#x"/></svg>': "unsafe-link",
+            '<svg><use xlink:href="/Users/me/a.svg#x"/></svg>': "unsafe-link",
+            '<img alt=""src="/Users/me/secret.png">': "external-resource",
+            '<img src="https://evil.example/a.png">': "external-resource",
+            '<img src="file:///etc/a.png">': "external-resource",
+            '<img src="a.png">': "external-resource",
+            '<img src="data:image/svg+xml;base64,PHN2Zz4=">': "external-resource",
+        }
+        for body, reason in cases.items():
+            with self.subTest(body=body):
+                if reason is None:
+                    self.write("50_x.html", f"<html><body>{body}</body></html>")
+                    out = self.run_urls(viewer("50_x.html"))["render"]
+                    text = pathlib.Path(out[0]["path"]).read_text(encoding="utf-8")
+                    self.assertNotIn("evil", text)
+                else:
+                    self.assertEqual(self.body_reason(body), reason)
+
+    def test_dropped_attributes_never_reach_output(self):
+        body = ('<img src="data:image/png;base64,AA==" srcset="data:image/gif;base64,R0= 1x, https://evil.example/x.png 2x">'
+                '<div formaction="https://evil.example" ping="https://evil.example" background="https://evil.example/a.png">x</div>'
+                '<meta title=">" http-equiv="refresh" content="0;url=https://evil.example/">')
+        self.write("50_x.html", f"<html><body>{body}</body></html>")
+        out = self.run_urls(viewer("50_x.html"))["render"]
+        text = pathlib.Path(out[0]["path"]).read_text(encoding="utf-8")
+        self.assertNotIn("evil", text)
+        self.assertNotIn("refresh", text)
+
+    def test_rejects_unsafe_css(self):
+        for body in [
+            '<div style="background:&#117;rl(\'https://evil.example/a.png\')">x</div>',
+            '<style>body{background:\\75\\72\\6c("https://evil.example/a.png")}</style>',
+            '<style>@\\69mport "https://evil.example/a.css";</style>',
+            '<style>@import "https://evil.example/a.css";</style>',
+            '<style>body{background-image:image-set("https://evil.example/a.png" 1x)}</style>',
+            '<style>body{background:url(https://evil.example/a.png)}</style>',
+            '<style>body{background:url(/Users/me/a.png)}</style>',
+            '<svg><style>a{background:&#117;rl(https://evil.example/x)}</style></svg>',
+            '<style>@font-face{font-family:x;src:url("https://evil.example/f.woff")}</style>',
+            '<style>a{b:c} /* open',
+            '<style>a{}</style',
+            '<svg><rect fill="url(https://evil.example/x)"/></svg>',
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "unsafe-css")
+
+    def test_rejects_control_chars_and_other_charsets(self):
+        self.assertEqual(self.body_reason('<meta charset="iso-2022-jp"><\x1b(Bscript>x</script>'), "control-chars")
+
+    def test_rejects_secrets_including_entities(self):
+        token = "gh" + "p_" + "A" * 36
+        entity_token = "&#103;h" + "p_" + "A" * 36
+        key = "-----BEGIN " + "PRIVATE KEY-----"
+        tskey = "tskey-" + "auth-" + "k" * 20
+        for secret in [token, entity_token, key, tskey]:
+            with self.subTest(secret=secret[:8]):
+                self.assertEqual(self.body_reason(secret), "secret-detected")
+
+    def test_rejects_secret_joined_after_rebuild(self):
+        token = "gh<!-- x -->p_" + "A" * 36
+        self.assertEqual(self.body_reason(token), "secret-detected")
+        self.assertEqual(self.body_reason("gh<meta name=x>p_" + "A" * 36), "secret-detected")
+
+    def test_no_false_secret_on_task_names(self):
+        self.write("53_x.html", "<html><body>20261226-model-availability-preflight task-availability-preflight</body></html>")
+        self.assertEqual(len(self.run_urls(viewer("53_x.html"))["render"]), 1)
+
+    def test_text_with_url_word_is_not_css(self):
+        self.write("53_x.html", "<html><body><p>実在しない URL(<code>https://x.invalid</code>)</p></body></html>")
+        self.assertEqual(len(self.run_urls(viewer("53_x.html"))["render"]), 1)
+
+    def test_self_closing_style_is_still_checked(self):
+        for body in [
+            '<style/>body{background:url(https://evil.example/a.png)}</style>',
+            '<style />@import "https://evil.example/a.css";</style>',
+            '<svg><style/>a{background:url(https://evil.example/x)}</style></svg>',
+            '<style/>a{}',
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "unsafe-css")
+
+    def test_self_closing_style_with_safe_css_is_kept_as_start_tag(self):
+        out = ra.rebuild("<html><head><style/>body{color:red}</style></head><body>x</body></html>")
+        self.assertIn("<style>body{color:red}</style>", out)
+        self.assertNotIn("/>", out)
+
+    def test_html_elements_never_written_self_closing(self):
+        out = ra.rebuild('<div/><br/><span class="a"/><svg><rect width="1" height="1"/></svg>')
+        self.assertIn("<div>", out)
+        self.assertIn("<br>", out)
+        self.assertIn('<span class="a">', out)
+        self.assertIn('<rect width="1" height="1" />', out)
+        self.assertNotIn("<div />", out)
+        self.assertNotIn("<br />", out)
+
+    def test_style_split_across_chunks_is_checked_whole(self):
+        parser = ra.Rebuilder()
+        parser.feed("<style>body{background:ur")
+        with self.assertRaises(ra.Skip):
+            parser.feed("l(https://evil.example/a.png)}</style>")
+
+    def test_svg_presentation_attrs_checked_as_css(self):
+        for body in [
+            '<svg><rect fill="u\\72l(https://evil.example/x)"/></svg>',
+            '<svg><rect mask="image-set(\'https://evil.example/x\' 1x)"/></svg>',
+            '<svg><text font-family="a;@import x">t</text></svg>',
+            '<svg><rect clip-path="url(https://evil.example/x)"/></svg>',
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.body_reason(body), "unsafe-css")
+
+    def test_href_checked_before_css_url(self):
+        self.assertEqual(self.body_reason('<a href="data:text/html;base64,PHA+url(#a)">x</a>'), "unsafe-link")
+
+    def test_links_get_noopener(self):
+        out = ra.rebuild('<a href="https://example.com/" rel="opener" target="_blank">x</a>')
+        self.assertIn('rel="noopener noreferrer"', out)
+        self.assertNotIn('rel="opener"', out)
+        self.assertEqual(out.count("rel="), 1)
+
+    def test_output_rechecked_for_control_chars(self):
+        self.assertNotRegex(ra.rebuild("<p>a&#1;b&#x7f;c&#27;</p>"), ra.CONTROL_CHARS)
+        original = ra.Rebuilder.handle_data
+        ra.Rebuilder.handle_data = lambda parser, data: parser.out.append("\x1b")
+        try:
+            with self.assertRaises(ra.Skip) as caught:
+                ra.rebuild("<p>x</p>")
+        finally:
+            ra.Rebuilder.handle_data = original
+        self.assertEqual(str(caught.exception), "control-chars")
+
+    def test_empty_out_dir_removed_when_nothing_rendered(self):
+        made = []
+        real = ra.tempfile.mkdtemp
+        def fake(**kwargs):
+            made.append(pathlib.Path(real(dir=self.tmp.name, **kwargs)))
+            return str(made[-1])
+        ra.tempfile.mkdtemp = fake
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                ra.main(["https://evil.example/?file=x.html"])
+        finally:
+            ra.tempfile.mkdtemp = real
+        self.assertFalse(made[0].exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
