@@ -46,7 +46,7 @@ disable-model-invocation: true
 1. 受けた内容に応じて必要な参照ファイルだけを開く。
    - 新規の指示: `routing.md`・`child-brief.md`・`ledger.md`（変更を伴う作業は `traffic.md` も）
    - 作業スレッドの 5 タグの知らせ: `escalation.md`・`notice.md`・`ledger.md`（新しく立てたときだけ `notice-close.md`。[目視]・[完成]・[本番反映] と `領域` ラベルのある知らせは `traffic.md` も）
-   - `[回答]`: `answer.md`・`ledger.md`（タイトルを替えるときだけ `notice.md` の「タイトルを決める」「付け替える」。キャンセルで行を消すとき、変更を伴う作業を立てるとき、`待機中` の行や後続の待つ行を止めるときは `traffic.md` も）。一時停止・再開の指示も同じ
+   - `[回答]`: `answer.md`・`ledger.md`（タイトルを替えるときだけ `notice.md` の「タイトルを決める」「付け替える」。キャンセルで行を消すとき、変更を伴う作業を立てるとき、`待機中` の行や後続の待つ行を止めるとき、交通整理で上げた自分の [判断] の答えを受けるときは `traffic.md` も）。一時停止・再開の指示も同じ
    - `[直接指示]`: `answer.md`・`ledger.md`（新しい作業になるときは `routing.md`・`child-brief.md` も。変更を伴う作業・キャンセルなら `traffic.md` も）
    - `[軽量化]`: `routing.md`・`ledger.md`
    - `[引き継ぎ]`・`[照合]`・状況の質問: `ledger.md`（`待機中` の行があれば `traffic.md` も）
