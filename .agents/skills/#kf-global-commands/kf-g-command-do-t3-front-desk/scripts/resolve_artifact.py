@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import datetime
+import fcntl
 import html
 import html.parser
 import json
@@ -248,12 +249,22 @@ def locate(root: pathlib.Path, value: str, today: datetime.date) -> pathlib.Path
     return matches[0]
 
 
-def read_source(path: pathlib.Path) -> str:
+def opened_path(fd: int) -> pathlib.Path | None:
+    if not hasattr(fcntl, "F_GETPATH"):
+        return None
+    raw = fcntl.fcntl(fd, fcntl.F_GETPATH, b"\0" * 1024)
+    return pathlib.Path(os.fsdecode(raw.split(b"\0", 1)[0]))
+
+
+def read_source(path: pathlib.Path, root: pathlib.Path) -> str:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
         raise Skip("unreadable") from None
     with os.fdopen(fd, "rb") as handle:
+        real = opened_path(handle.fileno())
+        if real is not None and not real.resolve().is_relative_to(root):
+            raise Skip("outside-artifacts")
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise Skip("outside-artifacts")
@@ -279,7 +290,7 @@ def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pat
         raise Skip("unreadable") from None
     if not path.is_relative_to(root) or path.suffix != ".html":
         raise Skip("outside-artifacts")
-    return path, rebuild(read_source(path))
+    return path, rebuild(read_source(path, root))
 
 
 def resolve(urls: list[str], root: pathlib.Path, today: datetime.date, out_dir: pathlib.Path) -> dict:
