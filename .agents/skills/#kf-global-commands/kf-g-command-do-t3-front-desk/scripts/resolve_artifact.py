@@ -4,6 +4,7 @@
 知らせの **アーティファクト** のビューワー URL を引数で受け、~/artifacts 下の実体を読み、
 許可したタグ・属性・CSS だけで組み立て直した写しを一時ディレクトリへ書く。
 描画するのはこの写しで、元のファイルは変えない。ファイルの中身は出力しない。
+ダーク背景の .hero の中で code の文字が読めなくなる資料には、文字色を補う固定の CSS を写しの先頭に足す。
 
 使い方: python3 -I resolve_artifact.py '<URL>' ['<URL>' ...]
 出力: {"render": [{"url", "path", "source", "title", "digest"}], "skipped": [{"url", "reason", "title"?}]}
@@ -114,6 +115,14 @@ CSS_FORBIDDEN = re.compile(
     re.IGNORECASE,
 )
 
+HERO_SELECTOR = re.compile(r"\.hero(?![\w-])")
+CODE_SELECTOR = re.compile(r"(?<![\w.#-])code(?![\w-])")
+NO_BACKGROUND = {"none", "transparent", "inherit", "initial", "unset", "revert"}
+# 資料の内容を混ぜない固定の文字列。:where() で優先度を 0 にし、資料側の指定が 1 つでもあればそちらを勝たせる。
+HERO_CODE_FALLBACK = (
+    '<style>:where(.hero code:not(pre *, [style*="background"])){color:var(--text,#0f172a)}</style>\n'
+)
+
 
 class Skip(Exception):
     def __init__(self, reason: str, title: str | None = None) -> None:
@@ -130,6 +139,30 @@ def check_css(css: str) -> str:
     if len(CSS_URL.findall(css)) != len(CSS_FRAGMENT_URL.findall(css)):
         raise Skip("unsafe-css")
     return css
+
+
+def lacks_hero_code_color(css: str) -> bool:
+    """code に背景色だけを指定し、文字色も .hero code の指定も無いか（.hero の白文字を継承して読めなくなる）。"""
+    background = color = False
+    for rule in css.split("}"):
+        head, _, body = rule.rpartition("{")
+        # `@charset "utf-8";` のような 1 文の at-rule が前に残るため、最後の `;` より後ろをセレクタとして読む。
+        prelude = head.rpartition("{")[2].rpartition(";")[2]
+        selectors = [selector.strip().lower() for selector in prelude.split(",")]
+        for selector in selectors:
+            hero = HERO_SELECTOR.search(selector)
+            if hero and CODE_SELECTOR.search(selector, hero.end()):
+                return False
+        if "code" not in selectors:
+            continue
+        for declaration in body.split(";"):
+            name, _, value = declaration.partition(":")
+            name = name.strip().lower()
+            if name in ("background", "background-color"):
+                background = value.lower().replace("!important", "").strip() not in NO_BACKGROUND
+            elif name == "color":
+                color = True
+    return background and not color
 
 
 def check_attr(tag: str, name: str, value: str) -> str:
@@ -159,9 +192,21 @@ class Rebuilder(html.parser.HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.out: list[str] = ['<!doctype html>\n<meta charset="utf-8">\n']
+        self.out: list[str] = []
         self.in_style = False
         self.style_text: list[str] = []
+        self.css: list[str] = []
+        self.hero_tag: str | None = None
+        self.hero_depth = 0
+        self.code_in_hero = False
+
+    def track_hero(self, tag: str, attrs) -> None:
+        if tag == self.hero_tag:
+            self.hero_depth += 1
+        elif self.hero_tag is None and any(n == "class" and "hero" in (v or "").split() for n, v in attrs):
+            self.hero_tag, self.hero_depth = tag, 1
+        elif tag == "code" and self.hero_tag is not None:
+            self.code_in_hero = True
 
     def emit_tag(self, tag: str, attrs, closing: bool) -> None:
         if tag in DANGEROUS_TAGS:
@@ -186,6 +231,8 @@ class Rebuilder(html.parser.HTMLParser):
         # HTML の要素で `/>` が閉じるのは SVG の中だけ。HTML の要素はブラウザと同じく開始タグとして書き出す。
         self_closing = closing and tag in SVG_TAGS
         self.out.append("<" + " ".join(parts) + (" />" if self_closing else ">"))
+        if tag not in VOID_TAGS and not self_closing:
+            self.track_hero(tag, attrs)
         if tag == "style":
             self.in_style = True
             if closing:
@@ -202,13 +249,19 @@ class Rebuilder(html.parser.HTMLParser):
         if tag in DANGEROUS_TAGS:
             raise Skip("active-content")
         if tag == "style" and self.in_style:
-            self.out.append(check_css("".join(self.style_text)))
+            css = check_css("".join(self.style_text))
+            self.out.append(css)
+            self.css.append(css)
             self.style_text = []
             self.in_style = False
         elif self.in_style:
             raise Skip("unsafe-css")
         if tag in ALLOWED_TAGS and tag not in VOID_TAGS:
             self.out.append(f"</{tag}>")
+            if tag == self.hero_tag:
+                self.hero_depth -= 1
+                if self.hero_depth == 0:
+                    self.hero_tag = None
 
     def handle_data(self, data):
         if self.in_style:
@@ -233,7 +286,8 @@ def rebuild(text: str) -> str:
     parser.close()
     if parser.in_style:
         raise Skip("unsafe-css")
-    result = "".join(parser.out)
+    fallback = HERO_CODE_FALLBACK if parser.code_in_hero and lacks_hero_code_color("\n".join(parser.css)) else ""
+    result = '<!doctype html>\n<meta charset="utf-8">\n' + fallback + "".join(parser.out)
     if CONTROL_CHARS.search(result):
         raise Skip("control-chars")
     if SECRET_PATTERNS.search(result) or SECRET_PATTERNS.search(html.unescape(result)):
