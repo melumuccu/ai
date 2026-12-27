@@ -44,13 +44,40 @@ scripts/sync-global-skills-for-home.sh
 | 正本 | `~/.agents/skills/<skill>` | 実体 |
 | Claude Code | `~/.claude/skills/<skill>` | 正本への symlink |
 | Antigravity（`agy`） | `~/.gemini/config/skills/<skill>` | 正本への symlink |
-| T3 Code の Antigravity | `~/.t3/userdata/providers/antigravity/<hash>/config/skills` | `~/.gemini/config/skills` への symlink（ないときはスクリプトが張る） |
+| T3 Code の Antigravity | `~/.t3/userdata/providers/antigravity/<hash>/config/` の `skills` か `skills.json` | `~/.gemini/config/skills` への symlink、または `skills.json` の `entries[].path`（どちらもないときはスクリプトが symlink を張る） |
 
 1. agent は必ず `claude-code` と `antigravity` の 2 つを指定する。配布先が 1 か所だと、CLI は symlink ではなくコピーを置き、正本の `~/.agents/skills` を更新しない。
 1. Codex は使っていないので指定しない。
 1. `npx skills update -g` と `--discover` は使わない。agent（Claude Code など）の中で実行すると、`-a` を付けない操作はその agent と `~/.agents/skills` を直接読む agent にしかリンクしないので、新しい skill が Antigravity へ届かない。スクリプトを流し直す。
 1. skill を消した・改名したときは、スクリプトが `WARN:` で古い名前を出す。`npx skills remove -g <古い skill 名> -y` で外す。
 1. `~/.gemini/antigravity/skills`（CLI 1.4 系の配置先）と `~/.gemini/skills`（Gemini CLI）は配布先にしない。
+
+## 配布 skill のずれを毎日検査する
+
+T3 workflow（T3 Code の Labs 機能）の `skill-drift-check` が毎日 9:30 に `scripts/sync-global-skills-for-home.sh --check` を実行する。
+`origin/main` と一致しなければ 15 分後に再検査し、それでも一致しないときと検査できないときだけ、T3 Code の Workflows 画面に質問を出す。自動では直さない。
+
+正本は [scripts/t3-workflows/skill-drift-check.ts](scripts/t3-workflows/skill-drift-check.ts)。`~/projects/ai` の checkout を検査に使う。
+
+置く・更新する（symlink にしない。編集途中の内容が自動実行に入るため）:
+
+```sh
+git -C ~/projects/ai pull --ff-only
+mkdir -p ~/.t3/workflows
+cp ~/projects/ai/scripts/t3-workflows/skill-drift-check.ts ~/.t3/workflows/
+```
+
+本体を変えたときは `version` を上げる。未完了の実行が残っている間は、古い `version` の定義も残す。
+
+手動で動かす（`--key` は毎回変える）:
+
+```sh
+t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" --key "manual-$(date +%Y%m%d-%H%M%S)"
+```
+
+- 「ずれ」と出たとき: `scripts/sync-global-skills-for-home.sh` を実行し、質問で再検査を選ぶ
+- 「検査スクリプトが古い、または編集中」と出たとき: `git -C ~/projects/ai diff origin/main -- scripts/sync-global-skills-for-home.sh` で差分を確かめてから `pull --ff-only` する
+- 止めるとき: 未完了の実行を `t3 workflow cancel <run>` で止め、`~/.t3/workflows/skill-drift-check.ts` を消す
 
 ## サブエージェント 設定の sync 方法
 

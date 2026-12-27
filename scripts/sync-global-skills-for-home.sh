@@ -22,8 +22,9 @@ Claude Code and Antigravity, then verify each place the agents read:
 
   - ${CANONICAL_DIR}/<skill> matches origin/main
   - ~/.claude/skills/<skill> and ~/.gemini/config/skills/<skill> are symlinks to it
-  - every T3 Antigravity profile's config/skills resolves to ~/.gemini/config/skills
-    (a missing link is created)
+  - every T3 Antigravity profile reaches ~/.gemini/config/skills, through its
+    config/skills link or an entry of config/skills.json
+    (a link is created when neither exists)
 
 Options:
   --check  Verify only. Skip install and link creation.
@@ -50,10 +51,24 @@ real_dir() {
   (cd -P "$1" 2>/dev/null && pwd) || true
 }
 
+# T3 は skill の場所を config/skills の symlink か config/skills.json の entries[].path で渡す
+t3_profile_reaches_skills() {
+  local config="$1" target path
+  target="$(real_dir "${ANTIGRAVITY_DIR}")"
+  [[ -n "${target}" ]] || return 1
+  [[ "$(real_dir "${config}/skills")" == "${target}" ]] && return 0
+  [[ -f "${config}/skills.json" ]] || return 1
+  while IFS= read -r -d '' path; do
+    [[ "${path}" == /* && "$(real_dir "${path}")" == "${target}" ]] && return 0
+  done < <(/usr/bin/jq -j '.entries | arrays | .[] | objects | .path | strings | . + "\u0000"' "${config}/skills.json" 2>/dev/null)
+  return 1
+}
+
 link_t3_profiles() {
   local config
   for config in "${T3_ANTIGRAVITY_PROFILES}"/*/config; do
     [[ -d "${config}" ]] || continue
+    t3_profile_reaches_skills "${config}" && continue
     if [[ ! -e "${config}/skills" && ! -L "${config}/skills" ]]; then
       ln -s "${ANTIGRAVITY_DIR}" "${config}/skills"
       echo "linked: ${config}/skills -> ${ANTIGRAVITY_DIR}"
@@ -105,11 +120,10 @@ for src in "${distributed[@]}"; do
   done
 done
 
-antigravity_real="$(real_dir "${ANTIGRAVITY_DIR}")"
 for config in "${T3_ANTIGRAVITY_PROFILES}"/*/config; do
   [[ -d "${config}" ]] || continue
-  if [[ -z "${antigravity_real}" || "$(real_dir "${config}/skills")" != "${antigravity_real}" ]]; then
-    fail "${config}/skills が ${ANTIGRAVITY_DIR} を指していない（T3 の Antigravity プロファイル）"
+  if ! t3_profile_reaches_skills "${config}"; then
+    fail "${config} の skills と skills.json のどちらも ${ANTIGRAVITY_DIR} を指していない（T3 の Antigravity プロファイル）"
   fi
 done
 
