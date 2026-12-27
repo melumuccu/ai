@@ -15,6 +15,8 @@ HTML の `<style>` 先頭に次の `:root` ブロックを配置する。
 
 ```css
 :root {
+  color-scheme: light;
+
   /* Surface & Background */
   --bg: #f8fafc;
   --surface: #ffffff;
@@ -54,6 +56,38 @@ HTML の `<style>` 先頭に次の `:root` ブロックを配置する。
   --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 ```
+
+## 背景色と文字色は必ず組で指定する
+
+背景色だけを指定した要素は、文字色を親から継承する。淡い背景の `code` をダーク背景の `.hero` や `pre` に置くと、白背景に白文字となって読めない（オーナー指摘の実例あり）。
+
+1. `background` を指定する規則には、同じ規則の中で `color` も指定する（`code`・バッジ・表ヘッダ・カード・コールアウトなど、文字が載る要素すべて）。
+1. ダーク背景の領域（`.hero`・`pre`、自作のダークなカードなど）に置く `code` は、その領域用の背景色と文字色で上書きする。
+1. 端末のテーマで色を変えない。`color-scheme: light` を `:root` に置き、`body` の背景色と文字色を明示する。`prefers-color-scheme: dark` で切り替えるなら、背景と文字の両方のトークンを組で差し替え、両テーマで確かめる。
+1. 本文と `code` は、文字と背景のコントラスト比を 4.5 以上にする。
+
+標準 CSS（`:root` の直後に置く）:
+
+```css
+body { background: var(--bg); color: var(--text); }
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 12px;
+  background: var(--surface-subtle);
+  color: var(--text);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+pre { background: #0f172a; color: #e2e8f0; }
+
+/* ダーク背景の中の code */
+pre code { background: none; color: inherit; padding: 0; }
+.hero { background: linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1e3a8a 100%); color: #fff; }
+.hero code { background: rgba(255, 255, 255, 0.14); color: #f8fafc; }
+```
+
+`.hero` の中に白いカードを置いて `code` を載せるときは、`.hero .<カードのクラス> code` に通常の組（`--surface-subtle` ＋ `--text`）を指定し直す。
 
 ## カラーの使い分け
 
@@ -111,7 +145,7 @@ HTML の `<style>` 先頭に次の `:root` ブロックを配置する。
 
 資料の構成要素は次のパターンを基準に組み立てる。
 
-- **ヒーロー（`.hero`）**: `linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1e3a8a 100%)` の上に、半透明ピルバッジ（`rgba(255, 255, 255, 0.14)`）、白見出し、`#cbd5e1` の要約文、4 列 KPI カード（`rgba(255, 255, 255, 0.08)`）を配置する。
+- **ヒーロー（`.hero`）**: `linear-gradient(135deg, #0f172a 0%, #1e293b 60%, #1e3a8a 100%)` の上に、半透明ピルバッジ（`rgba(255, 255, 255, 0.14)`）、白見出し、`#cbd5e1` の要約文、4 列 KPI カード（`rgba(255, 255, 255, 0.08)`）を配置する。中の `code` は `.hero code`（`rgba(255, 255, 255, 0.14)` 背景＋`#f8fafc` 文字）にする。
 - **セクション見出し（`.section-header`）**: 28px 四方の角丸番号バッジ（`.section-num`、`--primary-soft` 背景＋`--primary` 文字）と `h2` を横並びにし、下線で区切る。
 - **カード（`.card`）**: 白背景＋`--border` を基本とし、Before/After や結論比較では `.red` / `.green` / `.blue` / `.amber` / `.purple` の `-soft` 背景＋`-border` 枠線で色分けする。
 - **バッジ（`.badge`）**: `border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700;` で `-soft` 背景・本体色文字・`-border` 枠線を組にする。

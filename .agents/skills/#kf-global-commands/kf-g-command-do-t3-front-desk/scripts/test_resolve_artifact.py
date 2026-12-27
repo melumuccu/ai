@@ -9,6 +9,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 import urllib.parse
@@ -412,6 +413,61 @@ class RebuildTest(Base):
 
 NFC_NAME = "60_サブ窓口.html"
 NFD_NAME = unicodedata.normalize("NFD", NFC_NAME)
+
+
+class HeroCodeFallbackTest(Base):
+    BROKEN = ".hero{background:#0f172a;color:#fff}code{background:var(--surface-subtle);padding:1px}"
+    BODY = '<header class="top hero"><h1>題 <code>notice</code></h1></header>'
+
+    def has_fallback(self, css, body=BODY):
+        rebuilt = ra.rebuild(f"<html><head><style>{css}</style></head><body>{body}</body></html>")
+        self.assertIn(rebuilt.count(ra.HERO_CODE_FALLBACK), (0, 1))
+        return ra.HERO_CODE_FALLBACK in rebuilt
+
+    def test_added_when_hero_code_inherits_white(self):
+        for css in [self.BROKEN, "@media (min-width:1px){" + self.BROKEN + "}",
+                    "code,.mono{background-color:#f1f5f9}", "code,pre{font-size:12px}code{background:#eee}",
+                    self.BROKEN + ".hero h1,.note code{margin:0}", self.BROKEN + "pre code{color:inherit}"]:
+            with self.subTest(css=css):
+                self.assertTrue(self.has_fallback(css))
+
+    def test_not_added_when_page_defines_colors(self):
+        for css in [self.BROKEN + ".hero code{background:rgba(255,255,255,.14)}",
+                    self.BROKEN + "header.hero p > code{color:#fff}",
+                    "code{background:#eee;color:#000}", "code{background:#eee}code{color:#000}",
+                    "code{font-size:12px}", "code{background:none}", "code{background:transparent}",
+                    ".code{background:#eee}", ""]:
+            with self.subTest(css=css):
+                self.assertFalse(self.has_fallback(css))
+
+    def test_only_for_code_inside_hero(self):
+        for body, expected in [
+            ('<div class="hero"><div>a</div><code>x</code></div>', True),
+            ('<div class="hero"><div>a</div></div><div><code>x</code></div>', False),
+            ('<header class="hero">a</header><p><code>x</code></p>', False),
+            ('<div class="hero-pill"><code>x</code></div>', False),
+            ("<p><code>x</code></p>", False),
+        ]:
+            with self.subTest(body=body):
+                self.assertEqual(self.has_fallback(self.BROKEN, body), expected)
+
+    def test_only_a_fixed_prefix_is_added(self):
+        text = f"<html><head><style>{self.BROKEN}</style></head><body>{self.BODY}</body></html>"
+        prefix = '<!doctype html>\n<meta charset="utf-8">\n'
+        self.assertEqual(ra.rebuild(text), prefix + ra.HERO_CODE_FALLBACK + text)
+        fixed = ra.HERO_CODE_FALLBACK.removeprefix("<style>").removesuffix("</style>\n")
+        self.assertEqual(ra.check_css(fixed), fixed)
+
+    def test_unsafe_css_still_rejected(self):
+        with self.assertRaisesRegex(ra.Skip, "unsafe-css"):
+            ra.rebuild(f"<style>{self.BROKEN}a{{background:url(https://e.example/x)}}</style>{self.BODY}")
+
+    def test_scan_stays_linear_on_hostile_css(self):
+        for css in ["a" * 400_000, ".hero " * 80_000, "{" * 400_000, "code," * 80_000]:
+            with self.subTest(css=css[:6]):
+                started = time.monotonic()
+                ra.lacks_hero_code_color(css)
+                self.assertLess(time.monotonic() - started, 2)
 
 
 class NameVariantTest(Base):
