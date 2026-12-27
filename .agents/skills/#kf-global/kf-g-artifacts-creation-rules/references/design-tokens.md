@@ -136,7 +136,6 @@ pre code { background: none; color: inherit; padding: 0; }
 | ヒーロー（`.hero`） | `border-radius: 16px; padding: 32px 32px 28px; margin-bottom: 28px; box-shadow: 0 10px 25px rgba(15, 23, 42, 0.14);` |
 | セクション（`section`） | `border-radius: var(--radius); padding: 26px 28px; margin-bottom: 22px; box-shadow: var(--shadow);` |
 | カード（`.card`） | `border-radius: var(--radius-sm); padding: 16px;` |
-| ダイアグラム枠（`.diagram-box`） | `background: #fafcff; border: 1px solid var(--border); border-radius: 10px; padding: 18px 14px; overflow-x: auto;` |
 | モックアップ枠（`.mockup`） | `border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.07);` |
 | グリッド間隔 | 2 カラム `gap: 16px`、3 カラム `gap: 14px`、4 カラム・KPI `gap: 12px` |
 | レスポンシブ基準 | `@media (max-width: 820px)` で多カラムグリッドを `1fr` へ折り返し、`section` を `padding: 20px 18px` に縮小 |
@@ -151,4 +150,4 @@ pre code { background: none; color: inherit; padding: 0; }
 - **バッジ（`.badge`）**: `border-radius: 999px; padding: 2px 8px; font-size: 11px; font-weight: 700;` で `-soft` 背景・本体色文字・`-border` 枠線を組にする。
 - **コールアウト（`.callout`）**: 左 `4px` の実線（`--primary` または `--amber`）＋`-soft` 背景＋右側角丸 `0 8px 8px 0`。
 - **テーブル（`.table-wrap > table`）**: 横スクロール用ラッパーで包み、`th` は `--surface-subtle` 背景＋`--text-muted` 文字、行区切りは `--border` の下線のみ（最終行は下線なし）。
-- **SVG 図解**: `.diagram-box` 内に `viewBox` 付きで配置し、`max-width: 100%; height: auto;` を指定する。SVG 内の配色も `:root` と同じカラーパレット（`#2563eb` / `#059669` / `#dc2626` / `#64748b` / `#0f172a` 等）に揃える。
+- **図**: SKILL.md の「図は diagram-design で描く」に従う。

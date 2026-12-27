@@ -17,3 +17,10 @@
 | `kf-g-skill-naming-creation-organization-rules` | スキルの命名・配置・整理を決めるとき |
 | `kf-g-project-bootstrap-new-project-rules` | 新規プロジェクト立ち上げ時の初期設定・規約整備 |
 | `kf-g-github-actions-selfhosted-runner` | Mac Studio 向け self-hosted runner の新規構築・移行時 |
+| `diagram-design` | 資料の図を描くとき（`kf-g-artifacts-creation-rules` の「図は diagram-design で描く」に従う） |
+
+## 外部から取り込んだスキル
+
+中身は変えない。差は参照する側（自作 skill）で補う。
+
+- `diagram-design`: https://github.com/cathrynlavery/diagram-design の commit `987b52658a9dd4f1677a9fdd44c26c41d259bda4`（MIT。著作権表示は repo 直下の `THIRD_PARTY_NOTICES.md`）。更新を取り込む PR では `SKILL.md`・`references/`・`scripts/`・`assets/` の inline script の差分を確認する
