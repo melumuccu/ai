@@ -70,7 +70,7 @@ AI 用の設計メモ（`~/artifacts/{NN}_{テーマ名}.design.md`）は本ル�
 | 画面レイアウト・操作感 | スクリーンショット・簡易モック図 |
 | 重要な注意点・結論 | 強調ボックス（コールアウト） |
 
-「図」の行は、diagram-design の §3（いつ描くか）と `references/visual-type-guide.md` で種類を選ぶ。
+「図」の行は、diagram-design の §2（いつ描くか）・§3（種類の選び方）と `references/visual-type-guide.md` で種類を選ぶ。
 
 ## 図は diagram-design で描く
 
