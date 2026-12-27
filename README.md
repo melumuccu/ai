@@ -63,6 +63,7 @@ T3 workflow（T3 Code の Labs 機能）の `skill-drift-check` が毎日 9:30 �
 
 ```sh
 git -C ~/projects/ai pull --ff-only
+mkdir -p ~/.t3/workflows
 cp ~/projects/ai/scripts/t3-workflows/skill-drift-check.ts ~/.t3/workflows/
 ```
 
