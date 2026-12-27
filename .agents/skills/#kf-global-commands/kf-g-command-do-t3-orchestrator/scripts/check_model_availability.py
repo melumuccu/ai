@@ -183,14 +183,14 @@ def parse_candidate(raw: str) -> Candidate:
         if len(parts) != 2:
             raise ArgError("invalid_candidate_format")
         provider_id, driver_kind = parts
-        if not PROVIDER_RE.match(provider_id) or not PROVIDER_RE.match(driver_kind):
+        if not PROVIDER_RE.fullmatch(provider_id) or not PROVIDER_RE.fullmatch(driver_kind):
             raise ArgError("invalid_candidate_format")
     else:
         provider_id = left
         driver_kind = None
-        if not PROVIDER_RE.match(provider_id):
+        if not PROVIDER_RE.fullmatch(provider_id):
             raise ArgError("invalid_candidate_format")
-    if not MODEL_RE.match(model_id):
+    if not MODEL_RE.fullmatch(model_id):
         raise ArgError("invalid_candidate_format")
     return Candidate(provider_instance_id=provider_id, driver_kind=driver_kind, model_id=model_id)
 
@@ -501,28 +501,23 @@ def load_recent_sqlite_limits(
             if started_at is None or not isinstance(c_model, str) or not c_model:
                 continue
             leaf = c_model.rsplit("/", 1)[-1].lower()
-            keys = set()
-            if isinstance(c_provider, str) and c_provider:
-                keys.add(c_provider.lower())
-            if isinstance(c_instance, str) and c_instance:
-                keys.add(c_instance.lower())
-            for pkey in keys:
-                pair = (pkey, leaf)
-                prev = max_completed_started.get(pair)
-                if prev is None or started_at > prev:
-                    max_completed_started[pair] = started_at
+            inst_key = (
+                c_instance.lower()
+                if isinstance(c_instance, str) and c_instance
+                else (c_provider.lower() if isinstance(c_provider, str) and c_provider else "")
+            )
+            if not inst_key:
+                continue
+            pair = (inst_key, leaf)
+            prev = max_completed_started.get(pair)
+            if prev is None or started_at > prev:
+                max_completed_started[pair] = started_at
 
         unresolved: list[SqliteFailureEvent] = []
         for ev in active_events:
-            recovered = False
-            for pkey in {ev.provider, ev.instance_id}:
-                if not pkey:
-                    continue
-                started = max_completed_started.get((pkey, ev.model_leaf))
-                if started is not None and started > ev.failed_at:
-                    recovered = True
-                    break
-            if not recovered:
+            lookup_key = ev.instance_id or ev.provider
+            started = max_completed_started.get((lookup_key, ev.model_leaf)) if lookup_key else None
+            if started is None or started <= ev.failed_at:
                 unresolved.append(ev)
 
         return SqliteLimitState(checked=True, second_query_executed=True, events=tuple(unresolved))
@@ -649,7 +644,8 @@ def evaluate_account_quota(
     exhausted = False
     below = False
     min_rem: float | None = None
-    earliest_reset: datetime.datetime | None = None
+    latest_reset: datetime.datetime | None = None
+    has_missing_reset = False
 
     for w in selected_windows:
         resets_at = parse_iso_utc(w.get("resetsAt"))
@@ -683,24 +679,30 @@ def evaluate_account_quota(
         if rem <= 0.0:
             blocked_count += 1
             exhausted = True
-            if resets_at is not None and (earliest_reset is None or resets_at < earliest_reset):
-                earliest_reset = resets_at
+            if resets_at is None:
+                has_missing_reset = True
+            elif latest_reset is None or resets_at > latest_reset:
+                latest_reset = resets_at
         elif rem <= min_remaining:
             blocked_count += 1
             below = True
-            if resets_at is not None and (earliest_reset is None or resets_at < earliest_reset):
-                earliest_reset = resets_at
+            if resets_at is None:
+                has_missing_reset = True
+            elif latest_reset is None or resets_at > latest_reset:
+                latest_reset = resets_at
+
+    effective_account_reset = None if has_missing_reset else latest_reset
 
     if unknown_antigravity_model:
         if evaluated_count > 0 and blocked_count == evaluated_count:
             reason = "quota_exhausted" if exhausted else "below_threshold"
-            return True, reason, min_rem, earliest_reset, checked_at, warnings, True
+            return True, reason, min_rem, effective_account_reset, checked_at, warnings, True
         return False, "unknown_model_window_mapping_fail_open", min_rem, None, checked_at, warnings, False
 
     if exhausted:
-        return True, "quota_exhausted", min_rem, earliest_reset, checked_at, warnings, evaluated_count > 0
+        return True, "quota_exhausted", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0
     if below:
-        return True, "below_threshold", min_rem, earliest_reset, checked_at, warnings, evaluated_count > 0
+        return True, "below_threshold", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0
     return False, None, min_rem, None, checked_at, warnings, evaluated_count > 0
 
 
@@ -883,19 +885,21 @@ def evaluate_candidates(
         sqlite_reset: datetime.datetime | None = None
 
         if sqlite_checked and sqlite_events:
-            match_keys = {provider_lower, provider_key}
-            if driver_lower:
-                match_keys.add(driver_lower)
             direct_events = [
                 ev for ev in sqlite_events
                 if ev.model_leaf == cand.model_leaf
-                and (ev.provider in match_keys or ev.instance_id in match_keys)
+                and (
+                    (ev.instance_id and ev.instance_id == provider_lower)
+                    or (not ev.instance_id and ev.provider == provider_key)
+                )
             ]
             if direct_events:
                 sqlite_blocked = True
                 sqlite_reason = "recent_model_usage_limit"
-                resets = [ev.reset_at for ev in direct_events if ev.reset_at is not None]
-                sqlite_reset = min(resets) if resets else None
+                if any(ev.reset_at is None for ev in direct_events):
+                    sqlite_reset = None
+                else:
+                    sqlite_reset = max(ev.reset_at for ev in direct_events if ev.reset_at is not None)
             else:
                 wg = window_group_for(provider_key, cand.model_leaf)
                 if wg is not None and wg in window_propagations:
@@ -914,21 +918,28 @@ def evaluate_candidates(
             available = False
             blocked_by: str | None = "both"
             reason = quota_reason or "quota_exhausted"
+            effective_reset_dt = (
+                max(quota_reset, sqlite_reset)
+                if (quota_reset is not None and sqlite_reset is not None)
+                else None
+            )
         elif quota_blocked:
             available = False
             blocked_by = "quota_window"
             reason = quota_reason or "quota_exhausted"
+            effective_reset_dt = quota_reset
         elif sqlite_blocked:
             available = False
             blocked_by = "sqlite_recent_limit"
             reason = sqlite_reason or "recent_model_usage_limit"
+            effective_reset_dt = sqlite_reset
         else:
             available = True
             blocked_by = None
             reason = quota_reason or "ok"
+            effective_reset_dt = None
 
-        resets_candidates = [dt for dt in (quota_reset, sqlite_reset) if dt is not None]
-        effective_reset = format_iso_utc(min(resets_candidates)) if resets_candidates else None
+        effective_reset = format_iso_utc(effective_reset_dt) if effective_reset_dt is not None else None
         rounded_rem = round(quota_min_rem, 2) if quota_min_rem is not None else None
 
         results.append({

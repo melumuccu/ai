@@ -600,10 +600,11 @@ class TestModelAvailability(unittest.TestCase):
 
     # 6. 引数・バイナリ・symlink 境界テスト
     def test_validation_binary_permissions_and_symlink_db(self) -> None:
-        # 候補 0 件・21 件・不正文字
+        # 候補 0 件・21 件・不正文字・末尾改行
         self.assertEqual(mod.run_check([])[0], 2)
         self.assertEqual(mod.run_check(["antigravity:gemini-4-neon"] * 21)[0], 2)
         self.assertEqual(mod.run_check(["antigravity:../escape"])[0], 2)
+        self.assertEqual(mod.run_check(["antigravity:gemini-4-neon\n"])[0], 2)
         self.assertEqual(mod.run_check(["--unknown", "antigravity:gemini-4-neon"])[0], 2)
         self.assertEqual(mod.run_check(["--role", "admin", "antigravity:gemini-4-neon"])[0], 2)
         self.assertEqual(mod.run_check(["--min-remaining", "nan", "antigravity:gemini-4-neon"])[0], 2)
@@ -680,6 +681,142 @@ class TestModelAvailability(unittest.TestCase):
         assert d_m2 is not None
         self.assertFalse(d_m2["results"][0]["available"])
         self.assertEqual(d_m2["results"][0]["reason"], "quota_exhausted")
+
+    # 8. 複数窓・both 併用時の回復時刻 max 計算と resetsAt 欠落時 null
+    def test_resets_at_uses_max_for_conjunctive_blocks_and_null_when_unknown(self) -> None:
+        # 同一アカウントで five_hour (60分後) と seven_day (7200分後) が両方 100% → max (7200分後)
+        usage_multi = make_usage(claude_windows=[
+            {"id": "five_hour", "usedPercent": 100.0, "resetsAt": iso(60)},
+            {"id": "seven_day", "usedPercent": 100.0, "resetsAt": iso(7200)},
+        ])
+        rc, d1, _ = self._run(["claudeAgent:claude-sonnet-5-6"], usage_multi)
+        self.assertEqual(rc, 0)
+        assert d1 is not None
+        self.assertEqual(d1["results"][0]["resetsAt"], iso(7200))
+
+        # 塞がった窓に resetsAt 欠落（windowDurationMins のみ）が混ざれば null
+        usage_missing = make_usage(claude_windows=[
+            {"id": "five_hour", "usedPercent": 100.0, "resetsAt": iso(60)},
+            {"id": "seven_day", "usedPercent": 100.0, "windowDurationMins": 10080},
+        ])
+        rc, d2, _ = self._run(["claudeAgent:claude-sonnet-5-6"], usage_missing)
+        self.assertEqual(rc, 0)
+        assert d2 is not None
+        self.assertIsNone(d2["results"][0]["resetsAt"])
+
+        # both（クォータ 60分後 + SQLite 180分後）→ max (180分後)
+        insert_usage_limit_failure(
+            self.db_path,
+            run_id="r-both-180",
+            thread_id="th-both",
+            provider="claudeAgent",
+            instance_id="claudeAgent",
+            model="claude-sonnet-5-6",
+            failed_at=iso(-5),
+            reset_at=iso(180),
+        )
+        usage_60 = make_usage(claude_windows=[{"id": "five_hour", "usedPercent": 100.0, "resetsAt": iso(60)}])
+        rc, d3, _ = self._run(["claudeAgent:claude-sonnet-5-6"], usage_60)
+        self.assertEqual(rc, 0)
+        assert d3 is not None
+        self.assertEqual(d3["results"][0]["blockedBy"], "both")
+        self.assertEqual(d3["results"][0]["resetsAt"], iso(180))
+
+        # 複数アカウント間は min のまま
+        multi_acc = make_usage(extra_accounts=[
+            {"id": "a1:other1", "driver": "antigravity", "limits": {"checkedAt": iso(-1), "windows": [{"id": "gemini-5h", "usedPercent": 100.0, "resetsAt": iso(120)}]}},
+            {"id": "a2:other2", "driver": "antigravity", "limits": {"checkedAt": iso(-1), "windows": [{"id": "gemini-5h", "usedPercent": 100.0, "resetsAt": iso(30)}]}},
+        ])
+        rc, d4, _ = self._run(["antigravity:gemini-4-neon"], multi_acc)
+        self.assertEqual(rc, 0)
+        assert d4 is not None
+        self.assertEqual(d4["results"][0]["resetsAt"], iso(30))
+
+    # 9. --ignore-sqlite / SQLite 例外時の plan_exclusion 維持・警告・CLI 正常/タイムアウト・別インスタンス非波及
+    def test_ignore_sqlite_corrupt_db_cli_io_and_instance_isolation(self) -> None:
+        usage = make_usage(antigravity_windows=[{"id": "gemini-5h", "usedPercent": 10.0, "resetsAt": iso(60)}])
+
+        # --ignore-sqlite でも plan_exclusion を維持
+        rc, d_ign, _ = self._run(
+            ["--ignore-sqlite", "claudeAgent:claude-fable-5-2", "codex:gpt-6-luna", "antigravity:gemini-4-neon"],
+            usage,
+        )
+        self.assertEqual(rc, 0)
+        assert d_ign is not None
+        self.assertFalse(d_ign["sqliteChecked"])
+        self.assertEqual(d_ign["results"][0]["blockedBy"], "plan_exclusion")
+        self.assertEqual(d_ign["results"][1]["blockedBy"], "plan_exclusion")
+        self.assertTrue(d_ign["results"][2]["available"])
+
+        # SQLite 例外（破損 DB）時: sqlite_unavailable_fail_open 警告を出しつつ plan_exclusion は維持
+        bad_root = self.tmp_path / "bad_root"
+        (bad_root / "userdata").mkdir(parents=True)
+        (bad_root / "userdata" / "statev2.sqlite").write_bytes(b"not-a-valid-sqlite-file")
+        rc, raw_bad, _ = mod.run_check(
+            ["claudeAgent:claude-fable-5-2", "antigravity:gemini-4-neon"],
+            t3_root=bad_root,
+            t3_bin_candidates=[self.fake_bin],
+            usage_fetcher=lambda _p: usage,
+            now_utc=NOW,
+        )
+        self.assertEqual(rc, 0)
+        d_bad = json.loads(raw_bad)
+        self.assertFalse(d_bad["sqliteChecked"])
+        self.assertEqual(d_bad["results"][0]["blockedBy"], "plan_exclusion")
+        self.assertTrue(d_bad["results"][1]["available"])
+        self.assertIn("sqlite_unavailable_fail_open", d_bad["results"][1]["warnings"])
+
+        # DB 不在時（ignore_db=True）も sqlite_unavailable_fail_open
+        rc, d_miss, _ = self._run(["antigravity:gemini-4-neon"], usage, ignore_db=True)
+        self.assertEqual(rc, 0)
+        assert d_miss is not None
+        self.assertIn("sqlite_unavailable_fail_open", d_miss["results"][0]["warnings"])
+
+        # 実モック CLI の正常読み取りとタイムアウト
+        ok_bin = self.tmp_path / "t3-ok"
+        ok_bin.write_text('#!/bin/sh\nprintf \'{"accounts":[]}\'\n', encoding="utf-8")
+        ok_bin.chmod(0o755)
+        self.assertEqual(mod.fetch_usage_limits(ok_bin, timeout_sec=2.0), {"accounts": []})
+
+        slow_bin = self.tmp_path / "t3-slow"
+        slow_bin.write_text("#!/bin/sh\nsleep 2\n", encoding="utf-8")
+        slow_bin.chmod(0o755)
+        self.assertIsNone(mod.fetch_usage_limits(slow_bin, timeout_sec=0.15))
+
+        # 同一ドライバの別インスタンス間で遮断と解除が波及しない
+        insert_usage_limit_failure(
+            self.db_path,
+            run_id="r-inst-a-fail",
+            thread_id="th-a",
+            provider="claudeAgent",
+            instance_id="claude-inst-a",
+            model="claude-sonnet-5-6",
+            failed_at=iso(-5),
+            reset_at=iso(60),
+        )
+        insert_completed_run(
+            self.db_path,
+            run_id="r-inst-b-ok",
+            thread_id="th-b",
+            provider="claudeAgent",
+            instance_id="claude-inst-b",
+            model="claude-sonnet-5-6",
+            started_at=iso(-2),
+            completed_at=iso(-1),
+        )
+        usage_multi_inst = make_usage(extra_accounts=[
+            {"id": "x:claude-inst-a", "driver": "claudeAgent", "limits": {"checkedAt": iso(-1), "windows": [{"id": "five_hour", "usedPercent": 10.0, "resetsAt": iso(60)}]}},
+            {"id": "y:claude-inst-b", "driver": "claudeAgent", "limits": {"checkedAt": iso(-1), "windows": [{"id": "five_hour", "usedPercent": 10.0, "resetsAt": iso(60)}]}},
+        ])
+        rc, d_iso, _ = self._run(
+            ["claude-inst-a/claudeAgent:claude-sonnet-5-6", "claude-inst-b/claudeAgent:claude-sonnet-5-6"],
+            usage_multi_inst,
+        )
+        self.assertEqual(rc, 0)
+        assert d_iso is not None
+        self.assertFalse(d_iso["results"][0]["available"])
+        self.assertEqual(d_iso["results"][0]["blockedBy"], "sqlite_recent_limit")
+        self.assertTrue(d_iso["results"][1]["available"])
 
 
 if __name__ == "__main__":
