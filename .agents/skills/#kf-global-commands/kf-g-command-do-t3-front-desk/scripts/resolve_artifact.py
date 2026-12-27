@@ -117,6 +117,7 @@ CSS_FORBIDDEN = re.compile(
 
 HERO_SELECTOR = re.compile(r"\.hero(?![\w-])")
 CODE_SELECTOR = re.compile(r"(?<![\w.#-])code(?![\w-])")
+NO_BACKGROUND = {"none", "transparent", "inherit", "initial", "unset", "revert"}
 # 資料の内容を混ぜない固定の文字列。:where() で優先度を 0 にし、資料側の指定が 1 つでもあればそちらを勝たせる。
 HERO_CODE_FALLBACK = (
     '<style>:where(.hero code:not(pre *, [style*="background"])){color:var(--text,#0f172a)}</style>\n'
@@ -145,7 +146,9 @@ def lacks_hero_code_color(css: str) -> bool:
     background = color = False
     for rule in css.split("}"):
         head, _, body = rule.rpartition("{")
-        selectors = [selector.strip().lower() for selector in head.rpartition("{")[2].split(",")]
+        # `@charset "utf-8";` のような 1 文の at-rule が前に残るため、最後の `;` より後ろをセレクタとして読む。
+        prelude = head.rpartition("{")[2].rpartition(";")[2]
+        selectors = [selector.strip().lower() for selector in prelude.split(",")]
         for selector in selectors:
             hero = HERO_SELECTOR.search(selector)
             if hero and CODE_SELECTOR.search(selector, hero.end()):
@@ -156,7 +159,7 @@ def lacks_hero_code_color(css: str) -> bool:
             name, _, value = declaration.partition(":")
             name = name.strip().lower()
             if name in ("background", "background-color"):
-                background = value.strip().lower() not in ("none", "transparent")
+                background = value.lower().replace("!important", "").strip() not in NO_BACKGROUND
             elif name == "color":
                 color = True
     return background and not color

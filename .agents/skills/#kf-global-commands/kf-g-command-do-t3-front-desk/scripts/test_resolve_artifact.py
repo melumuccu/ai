@@ -427,7 +427,10 @@ class HeroCodeFallbackTest(Base):
     def test_added_when_hero_code_inherits_white(self):
         for css in [self.BROKEN, "@media (min-width:1px){" + self.BROKEN + "}",
                     "code,.mono{background-color:#f1f5f9}", "code,pre{font-size:12px}code{background:#eee}",
-                    self.BROKEN + ".hero h1,.note code{margin:0}", self.BROKEN + "pre code{color:inherit}"]:
+                    self.BROKEN + ".hero h1,.note code{margin:0}", self.BROKEN + "pre code{color:inherit}",
+                    '@charset "utf-8";@layer base;code{background:#eee}',
+                    self.BROKEN + "/* .hero code{color:#fff} */",
+                    self.BROKEN + "</style><style>p{margin:0}"]:
             with self.subTest(css=css):
                 self.assertTrue(self.has_fallback(css))
 
@@ -436,6 +439,8 @@ class HeroCodeFallbackTest(Base):
                     self.BROKEN + "header.hero p > code{color:#fff}",
                     "code{background:#eee;color:#000}", "code{background:#eee}code{color:#000}",
                     "code{font-size:12px}", "code{background:none}", "code{background:transparent}",
+                    "code{background:inherit}", "code{background:#eee}code{background:none !important}",
+                    self.BROKEN + "</style><style>.hero code{color:#fff}",
                     ".code{background:#eee}", ""]:
             with self.subTest(css=css):
                 self.assertFalse(self.has_fallback(css))
@@ -445,6 +450,7 @@ class HeroCodeFallbackTest(Base):
             ('<div class="hero"><div>a</div><code>x</code></div>', True),
             ('<div class="hero"><div>a</div></div><div><code>x</code></div>', False),
             ('<header class="hero">a</header><p><code>x</code></p>', False),
+            ('<div class="hero">a</div><div class="hero"><code>x</code></div>', True),
             ('<div class="hero-pill"><code>x</code></div>', False),
             ("<p><code>x</code></p>", False),
         ]:
