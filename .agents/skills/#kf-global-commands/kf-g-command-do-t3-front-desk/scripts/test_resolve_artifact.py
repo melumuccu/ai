@@ -9,6 +9,7 @@ import pathlib
 import shutil
 import sys
 import tempfile
+import unicodedata
 import unittest
 import urllib.parse
 
@@ -189,10 +190,14 @@ class SkippedTitleTest(Base):
         self.write("50_x.html", "<html><body><script>x</script></body></html>")
         self.write("54_x.html", "<html>" + "a" * ra.MAX_CHARS + "</html>")
         (self.root / "56_bin.html").write_bytes(b"\xff\xfe")
-        for name, reason in [("50_x.html", "active-content"), ("54_x.html", "too-large"),
-                             ("56_bin.html", "unreadable")]:
-            with self.subTest(name=name):
-                self.assertEqual(self.skipped(viewer(name)), [{"url": viewer(name), "reason": reason, "title": name}])
+        self.write("2026/12/57_x.html", "<html><body><iframe></iframe></body></html>")
+        self.write("59_x.html", "<p>" + "gh" + "p_" + "A" * 36 + "</p>")
+        for rel, reason in [("50_x.html", "active-content"), ("54_x.html", "too-large"),
+                            ("56_bin.html", "unreadable"), ("2026/12/57_x.html", "active-content"),
+                            ("57_x.html", "active-content"), ("59_x.html", "secret-detected")]:
+            with self.subTest(rel=rel):
+                name = rel.rsplit("/", 1)[-1]
+                self.assertEqual(self.skipped(viewer(rel)), [{"url": viewer(rel), "reason": reason, "title": name}])
 
     def test_title_on_over_limit(self):
         for i in range(55, 59):
@@ -202,14 +207,19 @@ class SkippedTitleTest(Base):
 
     def test_no_title_before_real_file_found(self):
         os.symlink(self.outside, self.root / "99_link.html")
+        (self.root / "96_dir.html").mkdir()
+        (self.root / "notes.design.md").write_text("x", encoding="utf-8")
+        os.symlink(self.root / "notes.design.md", self.root / "95_md.html")
         for url in [viewer("01_昔.html"), viewer("99_link.html"), viewer("../secret.html"),
-                    "https://evil.example/?file=43.html"]:
+                    "https://evil.example/?file=43.html", viewer("96_dir.html"), viewer("95_md.html")]:
             with self.subTest(url=url):
                 self.assertNotIn("title", self.skipped(url)[0])
+        self.assertEqual(self.skipped(viewer("96_dir.html"))[0]["reason"], "outside-artifacts")
 
     def test_rejects_control_and_format_chars_in_file_param(self):
         self.write("43_資\u202e料.html")
-        for value in ["43_\t資料.html", "43_資料\r.html", "43_資\u202e料.html", "43_資料\x85.html"]:
+        for value in ["43_\t資料.html", "43_資料\r.html", "43_資\u202e料.html", "43_資料\x85.html",
+                      "43_資料\u2028.html", "43_資料\u2029.html"]:
             url = viewer(value)
             with self.subTest(value=ascii(value)):
                 self.assertEqual(self.skipped(url), [{"url": url, "reason": "bad-file-param"}])
@@ -388,6 +398,40 @@ class RebuildTest(Base):
         finally:
             ra.tempfile.mkdtemp = real
         self.assertFalse(made[0].exists())
+
+
+NFC_NAME = "60_サブ窓口.html"
+NFD_NAME = unicodedata.normalize("NFD", NFC_NAME)
+
+
+class NameVariantTest(Base):
+    """APFS などで、URL の NFC/NFD・大文字小文字の違いが同じ実体を開く場合。"""
+
+    def setUp(self):
+        super().setUp()
+        self.write(NFC_NAME)
+        self.write("61_Plan.html")
+        if not (self.root / NFD_NAME).exists() or not (self.root / "61_plan.html").exists():
+            self.skipTest("normalization/case-insensitive filesystem only")
+
+    def test_title_uses_name_on_disk(self):
+        for url, name in [(viewer(NFD_NAME), NFC_NAME), (viewer("61_plan.html"), "61_Plan.html")]:
+            with self.subTest(name=name):
+                out = pathlib.Path(tempfile.mkdtemp(dir=self.tmp.name))
+                self.assertEqual(ra.resolve([url], self.root, TODAY, out)["render"][0]["title"], name)
+
+    def test_skipped_title_uses_name_on_disk(self):
+        self.write(NFC_NAME, "<script>x</script>")
+        self.assertEqual(self.run_urls(viewer(NFD_NAME))["skipped"][0]["title"], NFC_NAME)
+
+    def test_variants_deduped_as_one_file(self):
+        result = self.run_urls(viewer(NFC_NAME), viewer(NFD_NAME), viewer("61_Plan.html"), viewer("61_PLAN.html"))
+        self.assertEqual([r["title"] for r in result["render"]], [NFC_NAME, "61_Plan.html"])
+        self.assertEqual(result["skipped"], [])
+
+    def test_hard_link_name_not_used(self):
+        os.link(self.root / NFC_NAME, self.root / "62_other.html")
+        self.assertEqual(self.run_urls(viewer("62_other.html"))["render"][0]["title"], "62_other.html")
 
 
 if __name__ == "__main__":
