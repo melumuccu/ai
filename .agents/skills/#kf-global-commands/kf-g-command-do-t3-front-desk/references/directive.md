@@ -43,12 +43,13 @@
 ## オーケストレーターを立てる
 
 1. `t3_project_list` で対象 repo のプロジェクトを探す。なければ利用者に登録を頼む（窓口は登録しない）。
-1. `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節どおり、設定 API の `effective.operations.orchestrator` から使える候補を決める。
+1. `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節の 4 ステップどおり、設定 API の `effective.operations.orchestrator` を `orchestrator_capabilities` と同梱スクリプト `check_model_availability.py`（`--role orchestrator`）で事前確認して使える候補を決める（生の `t3 usage limits`・キャッシュ・DB の直接読取は禁止）。
 1. `t3_thread_launch` で立てる。
    - `projectId`: 対象 repo のプロジェクト
    - `workspaceStrategy`: `{ "type": "root" }`
-   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（`inherit-parent` の候補・設定 API が届かないときは省く）
+   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（有償オプション打ち消し指定を含む。親継承・設定 API 不達時も 4 ステップどおり承認済み定額枠内の明示候補を使う）
    - `runtimeMode`: `"full-access"`
+   - `notifyOnCompletion`: `true`（起動直後に `t3_thread_wait({ threadId, timeoutMs: 45000 })` を 1 回実行し、初回失敗時は `child-brief.md` ステップ 4 で即時切替する）
    - `title`: `<repo 名> オーケストレーター`
    - `clientRequestId`: `orchestrator-<repo 名>-<日付>`
    - `message`: 次の型
