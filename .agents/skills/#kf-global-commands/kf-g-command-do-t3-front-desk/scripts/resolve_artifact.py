@@ -311,20 +311,25 @@ def read_source(path: pathlib.Path, root: pathlib.Path) -> tuple[str, str, tuple
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
+        # 通常ファイルの実体を確かめられていないため title を付けない。
         raise Skip("unreadable") from None
-    info = os.fstat(fd)
-    if not stat.S_ISREG(info.st_mode):
-        # ディレクトリは fdopen で開けないため、先に確かめて閉じる。
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            # ディレクトリは fdopen で開けないため、先に確かめる。
+            raise Skip("outside-artifacts")
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
         os.close(fd)
-        raise Skip("outside-artifacts")
-    with os.fdopen(fd, "rb") as handle:
+        raise
+    with handle:
         real = opened_path(handle.fileno())
         if real is not None and not real.resolve().is_relative_to(root):
             raise Skip("outside-artifacts")
+        name = disk_name(path, info)
         if info.st_size > MAX_CHARS * 4:
-            raise Skip("too-large")
+            raise Skip("too-large", name[:TITLE_MAX])
         data = handle.read(MAX_CHARS * 4 + 1)
-    name = disk_name(path, info)
     identity = (info.st_dev, info.st_ino)
     try:
         text = data.decode("utf-8")
@@ -345,12 +350,7 @@ def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pat
         raise Skip("unreadable") from None
     if not path.is_relative_to(root) or path.suffix != ".html":
         raise Skip("outside-artifacts")
-    try:
-        text, name, identity = read_source(path, root)
-    except Skip as skip:
-        if str(skip) == "outside-artifacts" or skip.title is not None:
-            raise
-        raise Skip(str(skip), unicodedata.normalize("NFC", path.name)[:TITLE_MAX]) from None
+    text, name, identity = read_source(path, root)
     try:
         return path, name[:TITLE_MAX], identity, rebuild(text)
     except Skip as skip:

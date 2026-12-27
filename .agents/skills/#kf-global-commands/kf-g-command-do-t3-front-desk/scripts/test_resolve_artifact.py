@@ -216,6 +216,16 @@ class SkippedTitleTest(Base):
                 self.assertNotIn("title", self.skipped(url)[0])
         self.assertEqual(self.skipped(viewer("96_dir.html"))[0]["reason"], "outside-artifacts")
 
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root can read mode 000")
+    def test_no_title_when_open_fails(self):
+        locked = self.write("94_locked.html")
+        locked.chmod(0)
+        try:
+            self.assertEqual(self.skipped(viewer("94_locked.html")),
+                             [{"url": viewer("94_locked.html"), "reason": "unreadable"}])
+        finally:
+            locked.chmod(0o600)
+
     def test_rejects_control_and_format_chars_in_file_param(self):
         self.write("43_資\u202e料.html")
         for value in ["43_\t資料.html", "43_資料\r.html", "43_資\u202e料.html", "43_資料\x85.html",
@@ -423,6 +433,9 @@ class NameVariantTest(Base):
     def test_skipped_title_uses_name_on_disk(self):
         self.write(NFC_NAME, "<script>x</script>")
         self.assertEqual(self.run_urls(viewer(NFD_NAME))["skipped"][0]["title"], NFC_NAME)
+        self.write("61_Plan.html", "a" * (ra.MAX_CHARS * 4 + 1))
+        self.assertEqual(self.run_urls(viewer("61_plan.html"))["skipped"],
+                         [{"url": viewer("61_plan.html"), "reason": "too-large", "title": "61_Plan.html"}])
 
     def test_variants_deduped_as_one_file(self):
         result = self.run_urls(viewer(NFC_NAME), viewer(NFD_NAME), viewer("61_Plan.html"), viewer("61_PLAN.html"))
