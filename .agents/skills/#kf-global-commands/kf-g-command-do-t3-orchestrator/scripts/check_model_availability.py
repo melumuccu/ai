@@ -644,8 +644,9 @@ def evaluate_account_quota(
     exhausted = False
     below = False
     min_rem: float | None = None
-    latest_reset: datetime.datetime | None = None
-    has_missing_reset = False
+    latest_exact_reset: datetime.datetime | None = None
+    latest_upper_bound: datetime.datetime | None = None
+    has_unbounded_missing_reset = False
 
     for w in selected_windows:
         resets_at = parse_iso_utc(w.get("resetsAt"))
@@ -659,8 +660,10 @@ def evaluate_account_quota(
 
         if resets_at is not None and resets_at <= now_utc:
             continue
+        upper_bound: datetime.datetime | None = None
         if resets_at is None and has_duration and checked_at is not None:
-            if checked_at + datetime.timedelta(minutes=float(duration_mins)) <= now_utc:
+            upper_bound = checked_at + datetime.timedelta(minutes=float(duration_mins))
+            if upper_bound <= now_utc:
                 continue
 
         used = w.get("usedPercent")
@@ -676,22 +679,27 @@ def evaluate_account_quota(
         if min_rem is None or rem < min_rem:
             min_rem = rem
 
-        if rem <= 0.0:
+        if rem <= 0.0 or rem <= min_remaining:
             blocked_count += 1
-            exhausted = True
-            if resets_at is None:
-                has_missing_reset = True
-            elif latest_reset is None or resets_at > latest_reset:
-                latest_reset = resets_at
-        elif rem <= min_remaining:
-            blocked_count += 1
-            below = True
-            if resets_at is None:
-                has_missing_reset = True
-            elif latest_reset is None or resets_at > latest_reset:
-                latest_reset = resets_at
+            if rem <= 0.0:
+                exhausted = True
+            else:
+                below = True
+            if resets_at is not None:
+                if latest_exact_reset is None or resets_at > latest_exact_reset:
+                    latest_exact_reset = resets_at
+            elif upper_bound is not None:
+                if latest_upper_bound is None or upper_bound > latest_upper_bound:
+                    latest_upper_bound = upper_bound
+            else:
+                has_unbounded_missing_reset = True
 
-    effective_account_reset = None if has_missing_reset else latest_reset
+    if has_unbounded_missing_reset or latest_exact_reset is None:
+        effective_account_reset = None
+    elif latest_upper_bound is not None and latest_exact_reset < latest_upper_bound:
+        effective_account_reset = None
+    else:
+        effective_account_reset = latest_exact_reset
 
     if unknown_antigravity_model:
         if evaluated_count > 0 and blocked_count == evaluated_count:

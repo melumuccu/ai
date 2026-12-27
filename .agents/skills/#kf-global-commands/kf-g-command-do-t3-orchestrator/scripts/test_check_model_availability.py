@@ -694,7 +694,7 @@ class TestModelAvailability(unittest.TestCase):
         assert d1 is not None
         self.assertEqual(d1["results"][0]["resetsAt"], iso(7200))
 
-        # 塞がった窓に resetsAt 欠落（windowDurationMins のみ）が混ざれば null
+        # 塞がった長期窓に resetsAt 欠落（windowDurationMins のみ）が混ざれば null
         usage_missing = make_usage(claude_windows=[
             {"id": "five_hour", "usedPercent": 100.0, "resetsAt": iso(60)},
             {"id": "seven_day", "usedPercent": 100.0, "windowDurationMins": 10080},
@@ -703,6 +703,16 @@ class TestModelAvailability(unittest.TestCase):
         self.assertEqual(rc, 0)
         assert d2 is not None
         self.assertIsNone(d2["results"][0]["resetsAt"])
+
+        # 短期窓（resetsAt 欠落・上界 300分後）と長期窓（resetsAt 7200分後）なら確定 resetsAt (7200分後) を返す
+        usage_short_missing = make_usage(antigravity_windows=[
+            {"id": "3p-5h", "usedPercent": 100.0, "windowDurationMins": 300},
+            {"id": "3p-weekly", "usedPercent": 100.0, "resetsAt": iso(7200)},
+        ])
+        rc, d2b, _ = self._run(["antigravity:claude-opus-5-5"], usage_short_missing)
+        self.assertEqual(rc, 0)
+        assert d2b is not None
+        self.assertEqual(d2b["results"][0]["resetsAt"], iso(7200))
 
         # both（クォータ 60分後 + SQLite 180分後）→ max (180分後)
         insert_usage_limit_failure(
