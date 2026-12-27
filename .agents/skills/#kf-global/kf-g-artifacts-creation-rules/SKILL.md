@@ -1,6 +1,6 @@
 ---
 name: kf-g-artifacts-creation-rules
-description: "Mandatory rules for creating HTML/doc artifacts: visual-first layout, plain Japanese, design-tokens.md, ~/artifacts reserve/archive workflow, and Tailscale viewer links."
+description: "Mandatory rules for creating HTML/doc artifacts: visual-first layout, plain Japanese, design-tokens.md, diagrams via diagram-design, ~/artifacts reserve/archive workflow, and Tailscale viewer links."
 ---
 
 # kf-g-artifacts-creation-rules
@@ -30,7 +30,8 @@ AI 用の設計メモ（`~/artifacts/{NN}_{テーマ名}.design.md`）は本ル�
 文章だけで説明しようとしない。視線を動かすだけで要点が頭に入る構成を優先する。
 
 - 構造・流れ・比較・数値は、文章ではなく図表やレイアウトに置き換える。
-- カード、2 カラム比較、ステップ図、比較表、SVG 図解、チャート、スクリーンショットを積極的に使う。
+- カード、2 カラム比較、比較表、スクリーンショットを積極的に使う。
+- 図（流れ・構成・グラフなど）は [diagram-design で描く](#図は-diagram-design-で描く)。
 - 画面や UI の説明では、文章で長々と描写せず、スクリーンショットやワイヤーフレーム図を載せる。
 - 1 画面に文字がぎっしり詰まらないよう、余白・見出し・アイコン・色分けで情報の塊を作る。
 
@@ -63,11 +64,60 @@ AI 用の設計メモ（`~/artifacts/{NN}_{テーマ名}.design.md`）は本ル�
 | 伝えたい内容 | 優先する表現 |
 | --- | --- |
 | 案やツールの違い | 比較表・2 カラムカード |
-| 作業の流れ・手順 | 番号付きリスト・ステップ図・フロー図（SVG / Mermaid） |
-| フォルダやシステムの構成 | 構成図・ツリー図 |
-| 数値・割合・推移 | KPI カード・グラフ・バー表示 |
+| 作業の流れ・手順 | 番号付きリスト・図 |
+| フォルダやシステムの構成 | 図 |
+| 数値・割合・推移 | KPI カード・バー表示・図 |
 | 画面レイアウト・操作感 | スクリーンショット・簡易モック図 |
 | 重要な注意点・結論 | 強調ボックス（コールアウト） |
+
+「図」の行は、diagram-design の §2（いつ描くか）・§3（種類の選び方）と `references/visual-type-guide.md` で種類を選ぶ。
+
+## 図は diagram-design で描く
+
+資料の中の図（流れ・構成・状態・時系列・グラフなど）は、`~/projects/ai/.agents/on-demand-skills/diagram-design/SKILL.md` を読んで描く。グローバル配布していないので、このパスを直接開く。以下 `<skill>` はそのディレクトリ。
+
+図の種類の選び方・描き方・確認（§3・§6・§7・§9）は diagram-design に従う。次の指定は diagram-design より優先する。
+
+### 指定
+
+- **見た目**: `<skill>/references/presets/blueprint.md` をその回の style guide として直接読む（`load` や marker は使わない）。§0 の初回確認は聞かずに済ませる
+- **フォント**: `blueprint.md`・`style-guide.md` の `Font source: web` を `system` として扱い、Google Fonts の `<link>` を出さない
+- **描く前の確認**: 聞かずに進め、選んだ図の種類と削ったものを報告に 1 行で書く
+- **ラベル**: 高校生に伝わる短い日本語。字体と幅は `references/output-spec.md` の「Non-Latin labels」に従う。矢印ラベル・eyebrow・凡例は `references/style-guide.md` の Korean labels の規則に準じる（12px sans、weight 500、大文字化と字間の追加なし、マスクの高さ 16px）
+- **適用範囲**: diagram-design の決まり（影なし・角丸・4px グリッド・accent は 1〜2 個・連結線の規則）は SVG の中だけ。ページの部品は [references/design-tokens.md](references/design-tokens.md)
+
+### 頼まれたときだけ行うもの
+
+次はオーナーが明示に頼んだときだけ行う。
+
+- onboarding（Web サイトの URL の取得を含む）、profile の `save`・`load`・`switch`・`update`・`reset`・`delete`
+- `~/.diagram-design/` への書き込み、`.diagram-design` marker の作成、`<skill>` 内のファイル（`references/style-guide.md` を含む）の編集
+- `scripts/report_issue.py` の実行（`--check-duplicates`・`--submit` を含む全部）、`scripts/mcp_server.py` の MCP 登録
+- 書き出し（`export_*.py` の PNG・SVG・PDF、`--registry` の `.registry.json`）、Playwright のインストール
+- 取り込み系 `*_extract.py` の `--out`（取り込みは標準出力の要約だけで行う）
+- 動き・探索の template（`template-motion.html`・`template-explore.html`）と inline script の埋め込み
+- `references/doctor.md` の手順
+
+### 検査と埋め込み
+
+1. `mktemp -d` の一時ディレクトリに、`<skill>/assets/template.html` を元にした図 1 枚の単独 HTML を作る
+1. `python3 <skill>/scripts/self_check.py --offline <一時 HTML>` と `python3 <skill>/scripts/verify_geometry.py <一時 HTML>` を通す
+1. 合格した `<svg>` を資料の節へ `<div class="dd-figure">` で囲んで置く。`viewBox` の幅は 960 以下にする（超えるとデスクトップでも横スクロールになる）。`role="img"`・`aria-labelledby`・`<title>`・`<desc>` は残す
+1. `<svg>` 内の `id`（`<defs>` の marker・pattern、`<title>`・`<desc>`）とその参照（`url(#…)`・`aria-labelledby`）に図ごとの接頭辞を付け、同じページの図で重ならないようにする
+1. 埋め込んだ後のページに `verify_geometry.py` を掛け、`fonts.googleapis.com` が無いことを `grep` で確かめる。ページ全体に `self_check.py` は掛けない（ページの外部リンクを落とすため）
+
+容器の CSS は次のとおり。`min-width` は図ごとに inline style で `viewBox` の幅を指定する。裸の `svg { … }` は書かない。図の色は SVG の中で完結させ、ページの `:root` トークンと混ぜない。
+
+```css
+.dd-figure { overflow-x: auto; }
+.dd-figure > svg { display: block; width: 100%; }
+@media print {
+  .dd-figure { overflow-x: visible; }
+  .dd-figure > svg { min-width: 0 !important; }
+}
+```
+
+Playwright が無い端末では §10 の画像での見直しを飛ばし、報告に `automated checks passed; not visually reviewed` と書く。
 
 ## 書き換え例
 
@@ -137,6 +187,7 @@ python3 ~/projects/coding-ai/viewer/scripts/archive.py <HTML ファイル名> [<
 
 ## 作成前・提出前チェックリスト
 
+- 図は diagram-design の §9 と [検査と埋め込み](#検査と埋め込み) を通したか
 - ページをパッと見ただけで何の資料か・結論は何かがわかり、テキストだけのセクションや表の 1 セル 1〜2 行超・入れ子箇条書きが無いか
 - 経緯（通過済みの監査の経緯を含む）・重複・長いセルを削り、文章で残った塊を図に置き換え直したか
 - 高校生が読んで意味が止まる専門用語や言い回し、タイトルや意味を併記していない独自の用語・番号が残っていないか
