@@ -1,10 +1,12 @@
 import contextlib
 import datetime
+import hashlib
 import io
 import importlib.machinery
 import importlib.util
 import os
 import pathlib
+import shutil
 import sys
 import tempfile
 import unittest
@@ -141,6 +143,76 @@ class ResolveTest(Base):
         result = self.run_urls(*urls)
         self.assertEqual(len(result["render"]), ra.MAX_RENDERS)
         self.assertEqual([s["reason"] for s in result["skipped"]], ["over-limit", "over-limit"])
+
+
+class DigestTest(Base):
+    def digest(self, url, out=None):
+        result = ra.resolve([url], self.root, TODAY, out or self.out)
+        self.assertEqual(result["skipped"], [])
+        return result["render"][0]
+
+    def fresh_out(self):
+        out = pathlib.Path(tempfile.mkdtemp(dir=self.tmp.name))
+        return out
+
+    def test_digest_is_sha256_of_written_copy(self):
+        item = self.digest(viewer("43_資料.html"))
+        self.assertRegex(item["digest"], r"^[0-9a-f]{64}$")
+        self.assertEqual(item["digest"], hashlib.sha256(pathlib.Path(item["path"]).read_bytes()).hexdigest())
+
+    def test_digest_is_deterministic_across_calls(self):
+        first = self.digest(viewer("43_資料.html"))
+        second = self.digest(viewer("43_資料.html"), self.fresh_out())
+        self.assertNotEqual(first["path"], second["path"])
+        self.assertEqual(first["digest"], second["digest"])
+
+    def test_digest_survives_archive_move(self):
+        before = self.digest(viewer("43_資料.html"))
+        shutil.move(str(self.root / "43_資料.html"), str(self.root / "2026/12/43_資料.html"))
+        moved = self.digest(viewer("2026/12/43_資料.html"), self.fresh_out())
+        bare = self.digest(viewer("43_資料.html"), self.fresh_out())
+        self.assertEqual(before["digest"], moved["digest"])
+        self.assertEqual(before["digest"], bare["digest"])
+
+    def test_digest_changes_with_content(self):
+        before = self.digest(viewer("43_資料.html"))
+        self.write("43_資料.html", PAGE.replace("見出し", "新しい見出し"))
+        after = self.digest(viewer("43_資料.html"), self.fresh_out())
+        self.assertNotEqual(before["digest"], after["digest"])
+
+
+class SkippedTitleTest(Base):
+    def skipped(self, *urls):
+        return self.run_urls(*urls)["skipped"]
+
+    def test_title_on_skips_after_real_file_found(self):
+        self.write("50_x.html", "<html><body><script>x</script></body></html>")
+        self.write("54_x.html", "<html>" + "a" * ra.MAX_CHARS + "</html>")
+        (self.root / "56_bin.html").write_bytes(b"\xff\xfe")
+        for name, reason in [("50_x.html", "active-content"), ("54_x.html", "too-large"),
+                             ("56_bin.html", "unreadable")]:
+            with self.subTest(name=name):
+                self.assertEqual(self.skipped(viewer(name)), [{"url": viewer(name), "reason": reason, "title": name}])
+
+    def test_title_on_over_limit(self):
+        for i in range(55, 59):
+            self.write(f"{i}_x.html")
+        result = self.run_urls(*[viewer(f"{i}_x.html") for i in range(55, 59)])
+        self.assertEqual(result["skipped"], [{"url": viewer("58_x.html"), "reason": "over-limit", "title": "58_x.html"}])
+
+    def test_no_title_before_real_file_found(self):
+        os.symlink(self.outside, self.root / "99_link.html")
+        for url in [viewer("01_昔.html"), viewer("99_link.html"), viewer("../secret.html"),
+                    "https://evil.example/?file=43.html"]:
+            with self.subTest(url=url):
+                self.assertNotIn("title", self.skipped(url)[0])
+
+    def test_rejects_control_and_format_chars_in_file_param(self):
+        self.write("43_資\u202e料.html")
+        for value in ["43_\t資料.html", "43_資料\r.html", "43_資\u202e料.html", "43_資料\x85.html"]:
+            url = viewer(value)
+            with self.subTest(value=ascii(value)):
+                self.assertEqual(self.skipped(url), [{"url": url, "reason": "bad-file-param"}])
 
 
 class RebuildTest(Base):

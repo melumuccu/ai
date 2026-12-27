@@ -6,13 +6,16 @@
 描画するのはこの写しで、元のファイルは変えない。ファイルの中身は出力しない。
 
 使い方: python3 -I resolve_artifact.py '<URL>' ['<URL>' ...]
-出力: {"render": [{"url", "path", "source", "title"}], "skipped": [{"url", "reason"}]}
+出力: {"render": [{"url", "path", "source", "title", "digest"}], "skipped": [{"url", "reason", "title"?}]}
+digest は写しの bytes の SHA-256（16 進 64 文字）。同じ元ファイルからは移動後も同じ値になる。
+skipped の title は ~/artifacts 下の実体を確かめたあとに外れたものだけに付く。
 """
 
 from __future__ import annotations
 
 import datetime
 import fcntl
+import hashlib
 import html
 import html.parser
 import json
@@ -22,6 +25,7 @@ import re
 import stat
 import sys
 import tempfile
+import unicodedata
 import urllib.parse
 
 VIEWER_URL = re.compile(r"^https://coding-ai-viewer\.tailb3cfd6\.ts\.net/\?file=([A-Za-z0-9%._~-]+)$")
@@ -112,7 +116,9 @@ CSS_FORBIDDEN = re.compile(
 
 
 class Skip(Exception):
-    pass
+    def __init__(self, reason: str, title: str | None = None) -> None:
+        super().__init__(reason)
+        self.title = title
 
 
 def check_css(css: str) -> str:
@@ -245,7 +251,9 @@ def decode_file_param(url: str) -> str:
         value = urllib.parse.unquote(match.group(1), errors="strict")
     except UnicodeDecodeError:
         raise Skip("bad-file-param") from None
-    if "%" in value or "\\" in value or ".." in value or CONTROL_CHARS.search(value) or "\n" in value:
+    if "%" in value or "\\" in value or ".." in value:
+        raise Skip("bad-file-param")
+    if any(unicodedata.category(ch) in ("Cc", "Cf") for ch in value):
         raise Skip("bad-file-param")
     if not FILE_PATTERN.match(value):
         raise Skip("bad-file-param")
@@ -311,7 +319,12 @@ def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pat
         raise Skip("unreadable") from None
     if not path.is_relative_to(root) or path.suffix != ".html":
         raise Skip("outside-artifacts")
-    return path, rebuild(read_source(path, root))
+    try:
+        return path, rebuild(read_source(path, root))
+    except Skip as skip:
+        if str(skip) == "outside-artifacts":
+            raise
+        raise Skip(str(skip), path.name[:TITLE_MAX]) from None
 
 
 def resolve(urls: list[str], root: pathlib.Path, today: datetime.date, out_dir: pathlib.Path) -> dict:
@@ -323,19 +336,27 @@ def resolve(urls: list[str], root: pathlib.Path, today: datetime.date, out_dir: 
         try:
             source, rebuilt = resolve_one(url, root, today)
         except Skip as skip:
-            skipped.append({"url": url, "reason": str(skip)})
+            item = {"url": url, "reason": str(skip)}
+            if skip.title is not None:
+                item["title"] = skip.title
+            skipped.append(item)
             continue
+        title = source.name[:TITLE_MAX]
         if source in seen:
             continue
         if len(render) >= MAX_RENDERS:
-            skipped.append({"url": url, "reason": "over-limit"})
+            skipped.append({"url": url, "reason": "over-limit", "title": title})
             continue
         seen.add(source)
+        data = rebuilt.encode("utf-8")
         copy = out_dir / f"{len(render) + 1}.html"
         fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(rebuilt)
-        render.append({"url": url, "path": str(copy), "source": str(source), "title": source.name[:TITLE_MAX]})
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        render.append({
+            "url": url, "path": str(copy), "source": str(source), "title": title,
+            "digest": hashlib.sha256(data).hexdigest(),
+        })
     return {"render": render, "skipped": skipped}
 
 
