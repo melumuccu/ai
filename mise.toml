@@ -27,3 +27,6 @@ run = "node scripts/sync-external-skills.mjs --check"
 [tasks.test-sync-external-skills]
 description = "external skill 同期スクリプトのテストを実行する"
 run = "node --test scripts/sync-external-skills.test.mjs"
+[tasks.test-skill-drift-check]
+description = "配布 skill のずれ検知（同期スクリプトの検査と T3 workflow）のテストを実行する"
+run = "node --test scripts/t3-workflows/skill-drift-check.test.mjs"
