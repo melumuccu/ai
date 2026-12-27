@@ -23,6 +23,9 @@ const CheckResult = Schema.Struct({
   total: Schema.Number,
 });
 
+// T3 サーバーの環境変数にある秘密の値を子プロセスへ渡さないため、要るものだけを写す
+const ENV_NAMES = ["HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "SSH_AUTH_SOCK", "LANG", "LC_ALL"];
+
 type Check = {
   status: "ok" | "drift" | "failed";
   reason: string;
@@ -43,7 +46,7 @@ function run(file: string, args: string[]): Promise<CommandResult> {
         timeout: COMMAND_TIMEOUT_MS,
         killSignal: "SIGKILL",
         env: {
-          ...process.env,
+          ...Object.fromEntries(ENV_NAMES.map((name) => [name, process.env[name]])),
           GIT_TERMINAL_PROMPT: "0",
           GIT_SSH_COMMAND: "ssh -o BatchMode=yes",
         },

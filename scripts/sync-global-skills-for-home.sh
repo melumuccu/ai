@@ -58,9 +58,9 @@ t3_profile_reaches_skills() {
   [[ -n "${target}" ]] || return 1
   [[ "$(real_dir "${config}/skills")" == "${target}" ]] && return 0
   [[ -f "${config}/skills.json" ]] || return 1
-  while IFS= read -r path; do
+  while IFS= read -r -d '' path; do
     [[ "${path}" == /* && "$(real_dir "${path}")" == "${target}" ]] && return 0
-  done < <(/usr/bin/jq -r '.entries | arrays | .[] | objects | .path | strings' "${config}/skills.json" 2>/dev/null)
+  done < <(/usr/bin/jq -j '.entries | arrays | .[] | objects | .path | strings | . + "\u0000"' "${config}/skills.json" 2>/dev/null)
   return 1
 }
 

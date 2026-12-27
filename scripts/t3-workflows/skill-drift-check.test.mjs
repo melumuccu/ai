@@ -77,6 +77,7 @@ test("複数の entries のどれかが正しければ合格する", () => {
 for (const [name, content] of [
   ["壊れている", "{"],
   ["別の場所だけを指す", { entries: [{ path: "/tmp" }] }],
+  ["改行の後ろだけ正しい path を指す", { entries: [{ path: `/nonexistent\n${ANTIGRAVITY}` }] }],
   ["path が空", { entries: [{ path: "" }] }],
   ["path が文字列でない", { entries: [{ path: 1 }] }],
   ["entries が配列でない", { entries: { path: ANTIGRAVITY } }],
@@ -220,6 +221,19 @@ for (const [name, breakIt, reason] of [
     assert.doesNotMatch(JSON.stringify(asked), /secret output|fake/);
   });
 }
+
+test("T3 サーバーの環境変数を検査スクリプトへ渡さない", async () => {
+  process.env.T3_TEST_SECRET = "leaked";
+  writeFileSync(
+    join(REPO, SCRIPT),
+    'echo "NG: [${T3_TEST_SECRET:-unset}] [${HOME:+home}]" >&2; echo "1 件の不一致" >&2; exit 1\n',
+  );
+  git("commit", "-qam", "print env");
+  git("push", "-q", "origin", "main");
+  const { calls } = await runWorkflow();
+  delete process.env.T3_TEST_SECRET;
+  assert.deepEqual(question(calls).data.lines, ["NG: [unset] [home]"]);
+});
 
 test("step 自体の失敗も検査失敗として知らせる", async () => {
   drift();
