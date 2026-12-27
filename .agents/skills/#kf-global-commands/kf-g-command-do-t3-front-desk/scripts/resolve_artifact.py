@@ -6,13 +6,16 @@
 描画するのはこの写しで、元のファイルは変えない。ファイルの中身は出力しない。
 
 使い方: python3 -I resolve_artifact.py '<URL>' ['<URL>' ...]
-出力: {"render": [{"url", "path", "source", "title"}], "skipped": [{"url", "reason"}]}
+出力: {"render": [{"url", "path", "source", "title", "digest"}], "skipped": [{"url", "reason", "title"?}]}
+digest は写しの bytes の SHA-256（16 進 64 文字）。同じ元ファイルからは移動後も同じ値になる。
+skipped の title は ~/artifacts 下の実体を確かめたあとに外れたものだけに付く。
 """
 
 from __future__ import annotations
 
 import datetime
 import fcntl
+import hashlib
 import html
 import html.parser
 import json
@@ -22,6 +25,7 @@ import re
 import stat
 import sys
 import tempfile
+import unicodedata
 import urllib.parse
 
 VIEWER_URL = re.compile(r"^https://coding-ai-viewer\.tailb3cfd6\.ts\.net/\?file=([A-Za-z0-9%._~-]+)$")
@@ -112,7 +116,9 @@ CSS_FORBIDDEN = re.compile(
 
 
 class Skip(Exception):
-    pass
+    def __init__(self, reason: str, title: str | None = None) -> None:
+        super().__init__(reason)
+        self.title = title
 
 
 def check_css(css: str) -> str:
@@ -245,7 +251,9 @@ def decode_file_param(url: str) -> str:
         value = urllib.parse.unquote(match.group(1), errors="strict")
     except UnicodeDecodeError:
         raise Skip("bad-file-param") from None
-    if "%" in value or "\\" in value or ".." in value or CONTROL_CHARS.search(value) or "\n" in value:
+    if "%" in value or "\\" in value or ".." in value:
+        raise Skip("bad-file-param")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in value):
         raise Skip("bad-file-param")
     if not FILE_PATTERN.match(value):
         raise Skip("bad-file-param")
@@ -277,31 +285,62 @@ def opened_path(fd: int) -> pathlib.Path | None:
     return pathlib.Path(os.fsdecode(raw.split(b"\0", 1)[0]))
 
 
-def read_source(path: pathlib.Path, root: pathlib.Path) -> str:
+def disk_name(path: pathlib.Path, info: os.stat_result) -> str:
+    """APFS は名前の NFC/NFD・大文字小文字を区別せずに開くため、ディスク上の実際の名前を返す。
+
+    URL の表記が揺れても同じファイルなら同じ title になるようにする。表記の揺れ以外で名前が違う
+    エントリ（ハードリンクなど）は使わない。
+    """
+    def fold(name: str) -> str:
+        return unicodedata.normalize("NFC", name).casefold()
+
+    requested = unicodedata.normalize("NFC", path.name)
+    try:
+        with os.scandir(path.parent) as entries:
+            for entry in entries:
+                if fold(entry.name) != fold(requested) or entry.inode() != info.st_ino:
+                    continue
+                if entry.stat(follow_symlinks=False).st_dev == info.st_dev:
+                    return unicodedata.normalize("NFC", entry.name)
+    except OSError:
+        pass
+    return requested
+
+
+def read_source(path: pathlib.Path, root: pathlib.Path) -> tuple[str, str, tuple[int, int]]:
     try:
         fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     except OSError:
+        # 通常ファイルの実体を確かめられていないため title を付けない。
         raise Skip("unreadable") from None
-    with os.fdopen(fd, "rb") as handle:
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            # ディレクトリは fdopen で開けないため、先に確かめる。
+            raise Skip("outside-artifacts")
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
         real = opened_path(handle.fileno())
         if real is not None and not real.resolve().is_relative_to(root):
             raise Skip("outside-artifacts")
-        info = os.fstat(handle.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise Skip("outside-artifacts")
+        name = disk_name(path, info)
         if info.st_size > MAX_CHARS * 4:
-            raise Skip("too-large")
+            raise Skip("too-large", name[:TITLE_MAX])
         data = handle.read(MAX_CHARS * 4 + 1)
+    identity = (info.st_dev, info.st_ino)
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
-        raise Skip("unreadable") from None
+        raise Skip("unreadable", name[:TITLE_MAX]) from None
     if len(text) > MAX_CHARS:
-        raise Skip("too-large")
-    return text
+        raise Skip("too-large", name[:TITLE_MAX])
+    return text, name, identity
 
 
-def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pathlib.Path, str]:
+def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pathlib.Path, str, tuple[int, int], str]:
     value = decode_file_param(url)
     try:
         path = locate(root, value, today).resolve(strict=True)
@@ -311,31 +350,42 @@ def resolve_one(url: str, root: pathlib.Path, today: datetime.date) -> tuple[pat
         raise Skip("unreadable") from None
     if not path.is_relative_to(root) or path.suffix != ".html":
         raise Skip("outside-artifacts")
-    return path, rebuild(read_source(path, root))
+    text, name, identity = read_source(path, root)
+    try:
+        return path, name[:TITLE_MAX], identity, rebuild(text)
+    except Skip as skip:
+        raise Skip(str(skip), name[:TITLE_MAX]) from None
 
 
 def resolve(urls: list[str], root: pathlib.Path, today: datetime.date, out_dir: pathlib.Path) -> dict:
     root = root.resolve()
     render: list[dict] = []
     skipped: list[dict] = []
-    seen: set[pathlib.Path] = set()
+    seen: set[tuple[int, int]] = set()
     for url in urls:
         try:
-            source, rebuilt = resolve_one(url, root, today)
+            source, title, identity, rebuilt = resolve_one(url, root, today)
         except Skip as skip:
-            skipped.append({"url": url, "reason": str(skip)})
+            item = {"url": url, "reason": str(skip)}
+            if skip.title is not None:
+                item["title"] = skip.title
+            skipped.append(item)
             continue
-        if source in seen:
+        if identity in seen:
             continue
         if len(render) >= MAX_RENDERS:
-            skipped.append({"url": url, "reason": "over-limit"})
+            skipped.append({"url": url, "reason": "over-limit", "title": title})
             continue
-        seen.add(source)
+        seen.add(identity)
+        data = rebuilt.encode("utf-8")
         copy = out_dir / f"{len(render) + 1}.html"
         fd = os.open(copy, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(rebuilt)
-        render.append({"url": url, "path": str(copy), "source": str(source), "title": source.name[:TITLE_MAX]})
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        render.append({
+            "url": url, "path": str(copy), "source": str(source), "title": title,
+            "digest": hashlib.sha256(data).hexdigest(),
+        })
     return {"render": render, "skipped": skipped}
 
 
