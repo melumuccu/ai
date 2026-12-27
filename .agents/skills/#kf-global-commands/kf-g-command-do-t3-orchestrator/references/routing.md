@@ -30,6 +30,6 @@
 1. `workspaceStrategy`:
    - 読み取り専用の調査・レビュー・監査: `{ type: "root" }`
    - ファイル変更・PR 作成: `{ type: "worktree", branch: "<ブランチ名>", baseRef: "origin/main", startFromOrigin: true }`（着工前ゲートの B では `baseRef` を `origin/<先行のブランチ名>` にする。未 push の依存があるときだけローカルの基準ブランチ・`startFromOrigin: false`）
-1. `modelSelection` は [child-brief.md](child-brief.md) の「モデルと思考量」節どおり、設定 API の `effective.operations.worker`（読み取り専用のレビュー・監査は `reviewer`・`reviewerCritical`）と `orchestrator_capabilities` で決める。
+1. `modelSelection` と起動後確認は [child-brief.md](child-brief.md) の「モデルと思考量」節の 4 ステップに従う。設定 API の `effective.operations.worker`（読み取り専用のレビュー・監査は `reviewer`・`reviewerCritical`）を `orchestrator_capabilities` と同梱スクリプト `check_model_availability.py`（`--role worker` 等）で事前確認してから指定し（着工前ゲート A の待機スレッドも同じ 4 ステップを通す）、`t3_thread_launch` に `notifyOnCompletion: true` を付けて起動直後に `t3_thread_wait({ threadId, timeoutMs: 45000 })` で初回失敗を検知・切替する（生の `t3 usage limits`・キャッシュ・DB の直接読取は禁止）。
 1. `message` は [child-brief.md](child-brief.md) の型で作る。チェックアウト手順は書かない。変更を伴う作業は `領域:` と、着工前ゲートの結果（`同じ領域の作業`）を指示に書く。A の直列化では先頭に「待機」節を入れる。作業一覧に repo 固有のマージ前条件・追加監査や工程別の版数・累計回数（`設計監査`・`実装監査`・`レビュー`・`監査`）の記載があれば、指示へ転記する。
 1. 起動後、返ってきた `link` を作業一覧（[ledger.md](ledger.md)）へ 1 行足す（変更を伴う作業は `領域:` を、A・B では `待機元:` も書く。A の行は `待機中`）。既存のタスクの続き・一部（次の段階、設計と実装の分割、並列の作業スレッド、自分の [判断]・[要確認] から起こした作業）なら、そのタスクの行の `task:` と `サブ窓口:` を写し、続報を同じ知らせスレッドへ集める。

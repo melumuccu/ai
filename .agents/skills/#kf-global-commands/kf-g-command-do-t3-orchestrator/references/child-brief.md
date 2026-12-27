@@ -12,25 +12,49 @@
 
 ## モデルと思考量
 
-場面ごとのモデルと思考量は skill にも Mem0 にも書かず、coding-ai ダッシュボード（`/pstack` 画面）の設定 API から毎回引く。窓口・知らせスレッド・状況スレッドを立てるときもこの節に従う。
+場面ごとのモデルと思考量は skill にも Mem0 にも直書きせず、coding-ai ダッシュボード（`/pstack` 画面）の設定 API から毎回引く。サブエージェント（`delegate_task`）・新規スレッド（`t3_thread_launch`・`create_threads`、窓口・知らせスレッド・状況スレッドおよび着工前ゲート A の待機スレッドを含む）・既存スレッドのモデル切替（`t3_thread_configure`）は、起動・切替の前に必ず下の 4 ステップを実行する。
 
-1. `curl -sf --max-time 2 http://127.0.0.1:43112/api/settings` の `effective.operations.<キー>` を読む。
+**生出力の直接読取禁止**: `t3 usage limits`・`~/.t3/caches/`・`~/.t3/userdata/statev2.sqlite` をエージェントが直接読まない（メールアドレス等の個人情報を含むため）。利用可否と残量の確認は必ず同梱スクリプト経由で行う。
+
+1. **ステップ 1（候補リストの取得と系統優先並べ替え）**: `curl -sf --max-time 2 http://127.0.0.1:43112/api/settings` の `effective.operations.<キー>` を読む（値は優先順の候補配列）。
 
    | キー | 場面 |
    | --- | --- |
    | `frontDesk` | 窓口 |
    | `notice` | 知らせスレッド・状況スレッド |
    | `orchestrator` | オーケストレーター |
-   | `worker` | 作業スレッド |
+   | `worker` | 作業スレッド（`research`・`design`・`artifact` 等の作業系子エージェントを含む） |
    | `reviewer` | 独立レビュー子・セキュリティ監査子（通常） |
    | `reviewerCritical` | 独立レビュー子・セキュリティ監査子（重大なセキュリティ・大規模な設計） |
 
-1. 値は候補の配列で、上ほど優先する。先頭から順に `orchestrator_capabilities` で `providerInstanceId`・`model`・option 名・値が使えるか確かめ、最初に使える候補の `providerInstanceId`・`model`・`options` を `delegate_task` の `target` か `t3_thread_launch` の `modelSelection`（`instanceId`・`model`・`options`）にそのまま写す。レビュー子・監査子は、作成者とモデル系列（`claude`・`gemini`・`gpt` など。プロバイダが同じでも系列で分ける）が違う最初の候補を採る。使える別系列の候補がなければ下の代用へ進む。
-1. `mode: "inherit-parent"` の候補は `target`・`modelSelection` を省く（親と同じモデル、または T3 の既定。ただしレビュー子・監査子は除く。レビュー子・監査子は作成者と違う系統を `orchestrator_capabilities` から選び、その旨を記録する）。
-1. **代用**: どの候補も利用枠切れ・未接続・認証切れ・`orchestrator_capabilities` に出ない・起動失敗で使えないときは、利用者に確認せず、その時点で使えるモデルで代用して進める（調査系の作業は `effective.pstack.research`、それも使えなければ別系列・別プロバイダのなるべく新しい軽量モデル、実装系の作業は中級モデル。レビュー・監査は作成者と別系列を優先し、用意できなければ同じ系統の別モデル、それも無理なら同じモデルの新しいエージェント）。使えるモデルが皆無なら [要確認] にする。
-1. **設定 API が届かないとき**（接続失敗・`operations` が無い・キーが無い）: `target`・`modelSelection` を省いて親と同じモデル（T3 の既定）で進める。ただしレビュー子・監査子は除く。レビュー子・監査子は作成者と違う系統を `orchestrator_capabilities` から選び、その旨を記録する。
-1. 代用したとき・設定 API が届かなかったときは、その旨と実際に使ったプロバイダ・モデル・思考量を報告と監査記録に残す。
-1. 作業スレッドにも同じ引き方を渡し、子エージェントのモデル・思考量を作業スレッド自身に決めさせる（型の文言はそのまま使える）。待機タイマーの時間と会話の区切り目安はモデル指定ではないため、Mem0 の自動軽量化タイマー（`search_memory`、`project: "global"`、`query: "自動軽量化タイマーと会話の区切り目安"`）から引く。
+   - **独立レビュー・セキュリティ監査の並べ替え（必須）**: 必ず「作成者（および親作業スレッド）とモデル系列（`claude`・`gemini`・`gpt` など。プロバイダが同じでも系列で分ける）が異なる候補 → 同系統別モデル → 同モデル」の順に並べ替えてからステップ 2・3 へ渡す。
+   - **`mode: "inherit-parent"` および設定 API 不達時**: 事前チェックと定額枠外除外を省略しない。`orchestrator_capabilities` の親継承モデル（`inheritedProviderInstanceId`・`inheritedModel`・`inheritedOptions`）を第 1 候補に展開し、後続へ承認済み定額枠内の明示候補を並べてステップ 2・3 を通す（ただしレビュー子・監査子は親継承を使わず、別系列を先頭にして明示候補から選ぶ）。親継承情報が取得できないときは暗黙継承に頼らず承認済み定額枠内の明示候補から選ぶ。
+
+1. **ステップ 2（`orchestrator_capabilities` によるカタログ・権限・有償オプション適合検証）**: セッション初回（またはエラー後・プロバイダ設定変更後）に `orchestrator_capabilities` を呼び、次の 4 条件をすべて満たす候補だけを残す。
+   - `providers[]` に `providerInstanceId` が実在し、オーナー承認済みの「プロバイダ × 定額枠内モデル」許可範囲（Mem0 `global`「承認済みモデル許可範囲」および同梱スクリプトの安全側既定値。Mem0 不達時もスクリプト既定の承認済み範囲を適用）に含まれること。未承認プロバイダ・従量課金枠モデル・有償追加オプションが必須な場合のみ自律代用・親継承を行わず `[判断]` に上げる。
+   - `canRunChildTask === true`、`constraints` が空配列 `[]`、`delegate_task` で異プロバイダ時は `canRunCrossProviderChildTask !== false`、`t3_thread_launch`・`t3_thread_configure` で `runtimeMode` 指定時は `provider.runtimeModes`（定義時）に含まれること。
+   - `provider.models[].id` に候補の `model` が実在すること（短縮一覧に無ければ `orchestrator_capabilities({ search: "<model>" })` で 1 回確認）。
+   - 明示 `options` の適合に加え、カタログ既定値（`options[].default` / `defaultValue`）と親の `inheritedOptions` を確認し、有償追加オプション（`fastMode: true`・`contextWindow: "1m"` 等）が明示・既定・継承のいずれかで有効になる候補を不適合とする。`fastMode` を持つ許可モデルで親 `inheritedOptions` に `fastMode: true` がある・未取得・既定 `true` の場合は、`target.options` / `modelSelection.options` に `fastMode: false` を明示指定して打ち消す（`contextWindow` も `"1m"` になり得る場合は明示 `"200k"` 指定で打ち消せない限り起動しない）。
+
+1. **ステップ 3（同梱スクリプトによるクォータ残量・直近 429・プラン除外の一括事前チェック）**: ステップ 2 通過済みの候補群（起動失敗後の再実行時は試行済み失敗モデルを除外）をまとめて 1 回、同梱スクリプトへ渡す（ロール既定閾値より下げる `--min-remaining` 指定は不可）。
+   - 実行コマンド: `python3 -I ~/.agents/skills/kf-g-command-do-t3-orchestrator/scripts/check_model_availability.py --role <キー> '<providerInstanceId>[/<driverKind>]:<modelId>' [...]`（`--role` は上の表の 6 キーから選ぶ。作業系サブエージェントは `worker`）。
+   - **採択契約**:
+     - `selected` が非 `null` ならそれを採択し、`providerInstanceId`・`model`・`options`（打ち消し指定を含む）を `delegate_task` の `target`、`create_threads` の `threads[].target`、または `t3_thread_launch` / `t3_thread_configure` の `modelSelection`（`instanceId`・`model`・`options`）へ写す。
+     - `selected` が `null` かつ `allBlockedOnlyBySqlite` が `true` のときのみ、`sqliteRescueCandidate`（`blockedBy == "sqlite_recent_limit"` の先頭 1 件。`quota_window`・`both`・`plan_exclusion` は絶対に選ばない）だけ実起動を試行し、失敗かつ下の承認済み定額枠内の代用候補も尽きた場合のみ `[要確認]` にする。
+     - `selected` が `null` かつ `allBlockedOnlyBySqlite` が `false` のときは救済試行せず、下の代用候補も尽きていれば `[要確認]` にする。
+   - **再利用と異常時回復**: 同一ターン内の並列起動は 1 回の結果を使い回し、別ターン・60 秒超経過・起動失敗後は再実行する。`exit 2`（引数エラー）は不正候補・不正引数を除いて 1 回だけ再実行し、再実行でも `exit 2` またはスクリプト不在・`exit 1` のときは、Mem0 `global`「承認済みモデル許可範囲」で許可範囲を確認できたステップ 2 通過済みの先頭候補でフェイルオープンしつつ異常の旨を報告と監査記録に残す（スクリプトと Mem0 の双方が使えず許可範囲を確認できない場合、および未承認プロバイダ・定額枠外モデル・有償オプションは絶対に通過させず `[判断]` に上げる）。
+
+1. **ステップ 4（起動後失敗検知・副作用見分け・即時フォールバック・二重再開防止）**:
+   - **失敗の検知**: `delegate_task` は完了・失敗通知で起床する。`t3_thread_launch` には必ず `notifyOnCompletion: true` を付け、起動直後に `t3_thread_wait({ threadId, timeoutMs: 45000 })` を 1 回実行して初回失敗を捕捉する（`t3_thread_send` で代用モデルへ切り替えた後も毎回 45 秒待機を繰り返す）。`create_threads` には `notifyOnCompletion` がないため、起動直後に各スレッドへ `t3_thread_wait({ threadId, timeoutMs: 45000 })` を実行して初回失敗を捕捉する。
+   - **初回指示再送前の必須見分け手順**: 利用上限・429・認証失敗を検知したら、`t3_thread_read({ threadId, view: "activity", limit: 100, runLimit: 1, maxCharsPerItem: 800 })`（`delegate_task` は `childThreadId`）で `recentRuns[0].runId` に一致する全項目を確認する（先頭が対象 `runId` のまま `earlierPosition` があれば `beforePosition: earlierPosition` で開始までさかのぼる）。合わせて worktree の `git status`（必要時 `git log -1`）を確認する。読み取り専用と言い切れないツール実行 0 件かつ未コミット変更・新規コミット 0 件と確定できた場合のみ初回指示を再送してよい。
+   - **初回失敗の即時切替**: 失敗モデルを同一セッション内の試行済み失敗リストへ記録し、試行済み失敗モデルを除いてステップ 3 を再実行する。利用者に `[判断]` を上げず次の承認済み定額枠内候補へ切り替える。第一選択は失敗したスレッド／子スレッドへの `t3_thread_configure` → `t3_thread_send`（トップレベルは直後に `t3_thread_wait(45000)`）。例外として別スレッド／別の子を立て直すときは、稼働中なら停止したうえで **必ず `t3_thread_organize({ threadId, action: "settle" })` を実行し、`t3_thread_read` で `settled` を確認してから** 新規起動する（自動再開による二重実行防止）。
+   - **実行途中の枯渇・副作用あり時の引き継ぎ**: 副作用が確認不能または 1 件でも変更・外部副作用がある場合は初回指示を再送しない。旧実行の完全停止（`delegate_task` は `task_status`・必要時 `task_cancel` で `hasPendingChildRuns: false` を確認）と `view: "activity"`・`git status`・`git log`・作成済みファイル・既存 PR の確認で未完了手順を確定し、ステップ 2〜3 再実行のうえ、第一選択として同一スレッドへ `t3_thread_configure` → `t3_thread_send` で「既に済んだ作業・既存 PR と未完了の残り手順のみ実施すること」を明記して再開する（別スレッド例外時は元を `settle`＋`settled` 確認後に新設）。
+
+1. **代用・全滅時 `[要確認]`・記録義務**:
+   - **自律代用の範囲**: どの候補も利用枠切れ・未接続・認証切れ・`orchestrator_capabilities` 不在・起動失敗で使えないときは、利用者に確認せず承認済み「プロバイダ × 定額枠内モデル」（有償オプションなし）の範囲内で使えるモデルへ自律代用して進める（調査系は `effective.pstack.research`、それも使えなければ別系列・別プロバイダのなるべく新しい軽量モデル、実装系は中級モデル）。この承認済み定額枠内のモデル代用は承認事項の「費用」に当たらない。独立レビュー・セキュリティ監査は `kf-g-security-independent-audit-rules` の `references/audit-procedure.md` どおり「別系統 → 同系統別モデル → 同モデル新規エージェント → 皆無時のみ `[要確認]`」を正本とする（`t3-pstack` の別系統不在時停止を上書きする）。
+   - **全滅時**: 承認済み定額枠内で使えるモデルが皆無（`sqliteRescueCandidate` 試行失敗を含む）のときのみ `[要確認]` を上げ、最短 `resetsAt` と未完了スレッドがリセット後に自動再開し得る旨を明記する（別スレッドで再開する前は必ず元を `settle`＋`settled` 確認する）。
+   - **記録**: 代用・設定 API 不達・スクリプト異常時は、スキップ理由と実際に使ったプロバイダ・モデル・思考量を報告・PR 本文 `Verification`・監査記録に残す。
+   - 作業スレッドにも同じ引き方を渡し、子エージェントのモデル・思考量を作業スレッド自身に決めさせる（型の文言はそのまま使える）。待機タイマーの時間と会話の区切り目安はモデル指定ではないため、Mem0 の自動軽量化タイマー（`search_memory`、`project: "global"`、`query: "自動軽量化タイマーと会話の区切り目安"`）から引く。
 
 ## 作業スレッドの型
 
@@ -41,7 +65,7 @@
 
 <!-- 複数ファイル実装・設計変更・原因不明バグのときだけ入れる -->
 ## 最初に行うこと（必須）
-作業前に `t3-pstack:poteto-mode` の SKILL.md を全文読み、必要な範囲でサブエージェント（`delegate_task`）を使う（モデル・思考量は `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節どおり設定 API `http://127.0.0.1:43112/api/settings` の `effective.operations` から引き、`orchestrator_capabilities` で確かめて指定する）。
+作業前に `t3-pstack:poteto-mode` の SKILL.md を全文読み、必要な範囲でサブエージェント（`delegate_task`）を使う（モデル・思考量は `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節の 4 ステップどおり、設定 API・`orchestrator_capabilities`・同梱スクリプト `check_model_availability.py` で事前確認してから指定し、利用不可・失敗時は承認済み定額枠内で自律代用する。生の `t3 usage limits`・キャッシュ・DB の直接読取は禁止）。
 場所: Claude は `~/.claude/plugins/cache/t3-pstack/...`、Antigravity は `~/.t3/userdata/providers/antigravity/<hash>/config/plugins/t3-pstack/skills/poteto-mode/SKILL.md`。
 
 ## ゴール

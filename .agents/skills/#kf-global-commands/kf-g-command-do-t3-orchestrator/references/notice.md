@@ -65,11 +65,12 @@
 
 ## 新しく立てる
 
-1. [child-brief.md](child-brief.md) の「モデルと思考量」節どおり、設定 API の `effective.operations.notice` から使える候補を決める。
+1. [child-brief.md](child-brief.md) の「モデルと思考量」節の 4 ステップどおり、設定 API の `effective.operations.notice` を `orchestrator_capabilities` と同梱スクリプト `check_model_availability.py`（`--role notice`）で事前確認して使える候補を決める。
 1. `t3_thread_launch` で立てる。
    - `projectId`: 住所録（`global/t3-hq`）の `窓口:` 行の `hq:`。なければ `t3_project_list` で `title` が `hq` のプロジェクトを探す。省くと自分の repo に立つため、必ず付ける
-   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（`inherit-parent` の候補・設定 API が届かないときは省く）
+   - `modelSelection`: `{ "instanceId": "<候補の providerInstanceId>", "model": "<候補の model>", "options": <候補の options> }`（有償オプション打ち消し指定を含む。親継承・設定 API 不達時も 4 ステップどおり承認済み定額枠内の明示候補を使う）
    - `runtimeMode`: `"full-access"`
+   - `notifyOnCompletion`: `true`（起動直後に `t3_thread_wait({ threadId, timeoutMs: 45000 })` を 1 回実行し、初回失敗時は [child-brief.md](child-brief.md) ステップ 4 で即時切替する）
    - `title`: 決めたタイトル
    - `clientRequestId`: `notice-<元スレッドの短縮 ID>-<タグ名>-<YYYYMMDDHHmm>`（短縮 ID は元 `threadId` の最後の `:` より後ろの先頭 8 文字。`:` がなければ全体の先頭 8 文字）
    - `message`: 下の「最初の指示」

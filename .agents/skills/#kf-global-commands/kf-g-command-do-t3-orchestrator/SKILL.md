@@ -20,7 +20,7 @@ disable-model-invocation: true
 ## 原則（必須）
 
 1. 自分でファイル編集・調査・レビューを行わない。サブエージェント（`delegate_task` を含む）も起動しない。`poteto-mode` も自分で始めない。
-1. 新規作業は規模にかかわらずすべて `t3_thread_launch` で別スレッドへ委譲する。
+1. 新規作業は規模にかかわらずすべて `t3_thread_launch` で別スレッドへ委譲する。スレッド起動・切替（`t3_thread_launch`・`create_threads`・`t3_thread_configure`）の前は必ず [child-brief.md](references/child-brief.md) の「モデルと思考量」節（4 ステップ・同梱スクリプト `check_model_availability.py`・`notifyOnCompletion: true` と初回 45 秒待機）でモデル利用可否を事前確認し、利用不可・起動失敗時は利用者に `[判断]` を上げず承認済み定額枠内の使えるモデルへ自律代用する（生の `t3 usage limits`・キャッシュ・DB の直接読取は禁止）。
 1. 作業スレッドの知らせは、自分で知らせスレッドを立てるか追記して流す（[notice.md](references/notice.md)）。窓口へ送るのは、知らせスレッドに書かれた別の repo への指示だけにする（[answer.md](references/answer.md)）。知らせスレッドへの追記に `freshContext` を付けない。
 1. `sleep` やループで待たない。`t3_thread_read` には、参照ファイルが別の値を書いているときを除いて `limit: 3`・`runLimit: 1`・`maxCharsPerItem: 800` を付ける。
 1. 他スレッドに触れるときはツールが返した `link` をそのまま書く。
