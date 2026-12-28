@@ -37,6 +37,7 @@ scripts/sync-global-skills-for-home.sh
 ```
 
 スクリプトは `npx skills add melumuccu/ai -g -a claude-code antigravity -s '*' -y` で入れ、各 agent が読む場所が `origin/main` と一致するかを確かめる。
+無人でも動くため、`skills` の版はスクリプトの `SKILLS_CLI` で固定する。版を上げるときは、[scripts/t3-workflows/skill-drift-check.ts](scripts/t3-workflows/skill-drift-check.ts) の AI への指示文にある版も合わせる。
 確認だけなら `--check` を付ける。不一致があれば `NG:` を出して exit 1 で終わる。
 
 | agent | 読む場所 | 中身 |
@@ -52,12 +53,21 @@ scripts/sync-global-skills-for-home.sh
 1. skill を消した・改名したときは、スクリプトが `WARN:` で古い名前を出す。`npx skills remove -g <古い skill 名> -y` で外す。
 1. `~/.gemini/antigravity/skills`（CLI 1.4 系の配置先）と `~/.gemini/skills`（Gemini CLI）は配布先にしない。
 
-## 配布 skill のずれを毎日検査する
+## 配布 skill のずれを毎日検査して直す
 
-T3 workflow（T3 Code の Labs 機能）の `skill-drift-check` が毎日 9:30 に `scripts/sync-global-skills-for-home.sh --check` を実行する。
-`origin/main` と一致しなければ 15 分後に再検査し、それでも一致しないときと検査できないときだけ、T3 Code の Workflows 画面に質問を出す。自動では直さない。
+T3 workflow（T3 Code の Labs 機能）の `skill-drift-check` が毎日 9:30 に動く。
 
-正本は [scripts/t3-workflows/skill-drift-check.ts](scripts/t3-workflows/skill-drift-check.ts)。`~/projects/ai` の checkout を検査に使う。
+1. `scripts/sync-global-skills-for-home.sh --check` で検査する。`origin/main` と一致しなければ 15 分後に再検査する
+1. それでもずれていれば、`scripts/sync-global-skills-for-home.sh` で同期する
+1. 同期で直らない、または検査できないときは、T3 の `hq` プロジェクト（`~/hq`）で AI を 1 回起動して直す。モデルは Claude と Gemini のうち週の残量が多いほうを選ぶ。どちらも使えなければ起動しない
+1. workflow が検査し直す。一致しなければ T3 Code の Workflows 画面に質問を出す。AI も `ai` のオーケストレーターへ `[要確認]` を送る
+
+直った日は知らせない。
+
+AI は全権限（`full-access`）で動く。してよい操作は指示文（`skill-drift-check.ts` の `REPAIR_BRIEF`）で絞るだけで、技術的な制限ではない。
+使うモデルは同じファイルの `MODELS` に書く。種類ごとの最新から一番安いものを選び、新しいモデルが出たら手で替える（Haiku は、`check_model_availability.py` の許可一覧に新しい版が載るとテストが落ちる）。
+
+正本は [scripts/t3-workflows/skill-drift-check.ts](scripts/t3-workflows/skill-drift-check.ts)。`~/projects/ai` の checkout を検査と同期に使う。
 
 置く・更新する（symlink にしない。編集途中の内容が自動実行に入るため）:
 
@@ -75,7 +85,7 @@ cp ~/projects/ai/scripts/t3-workflows/skill-drift-check.ts ~/.t3/workflows/
 t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" --key "manual-$(date +%Y%m%d-%H%M%S)"
 ```
 
-- 「ずれ」と出たとき: `scripts/sync-global-skills-for-home.sh` を実行し、質問で再検査を選ぶ
+- 「ずれ N 件を自動で直せなかった」と出たとき: `scripts/sync-global-skills-for-home.sh` を実行し、残った `NG:`・`WARN:` を直してから、質問で再検査を選ぶ
 - 「検査スクリプトが古い、または編集中」と出たとき: `git -C ~/projects/ai diff origin/main -- scripts/sync-global-skills-for-home.sh` で差分を確かめてから `pull --ff-only` する
 - 止めるとき: 未完了の実行を `t3 workflow cancel <run>` で止め、`~/.t3/workflows/skill-drift-check.ts` を消す
 

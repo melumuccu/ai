@@ -742,6 +742,54 @@ class TestModelAvailability(unittest.TestCase):
         assert d4 is not None
         self.assertEqual(d4["results"][0]["resetsAt"], iso(30))
 
+    # 週の残量だけを別の項目で返し、利用可否の判定は変えない
+    def test_weekly_remaining_percent(self) -> None:
+        def weekly(candidate: str, usage: dict | None) -> float | None:
+            rc, d, _ = self._run([candidate], usage)
+            self.assertEqual(rc, 0)
+            assert d is not None
+            return d["results"][0]["weeklyRemainingPercent"]
+
+        claude = "claudeAgent:claude-haiku-5-5"
+        gemini = "antigravity:gemini-helium"
+        usage = make_usage(
+            claude_windows=[
+                {"id": "five_hour", "kind": "session", "usedPercent": 90.0, "resetsAt": iso(60)},
+                {"id": "seven_day", "usedPercent": 69.0, "resetsAt": iso(600)},
+                {"id": "seven_day_opus", "kind": "weekly", "usedPercent": 99.0, "resetsAt": iso(600)},
+            ],
+            antigravity_windows=[
+                {"id": "gemini-5h", "kind": "session", "usedPercent": 100.0, "resetsAt": iso(60)},
+                {"id": "gemini-weekly", "kind": "weekly", "usedPercent": 76.0, "resetsAt": iso(600)},
+                {"id": "3p-weekly", "kind": "weekly", "usedPercent": 95.0, "resetsAt": iso(600)},
+            ],
+        )
+        self.assertEqual(weekly(claude, usage), 31.0)
+        # 5 時間枠で使えない日も、週の残量は返す
+        self.assertEqual(weekly(gemini, usage), 24.0)
+        # モデル別の週の枠があれば少ないほう
+        self.assertEqual(weekly("claudeAgent:claude-opus-5-6", usage), 1.0)
+
+        for reset in ({"resetsAt": iso(-1)}, {"windowDurationMins": 1}):
+            window = {"id": "seven_day", "usedPercent": 69.0, **reset}
+            self.assertEqual(weekly(claude, make_usage(claude_windows=[window])), 100.0)
+
+        # 週の枠がない・リセット時刻も長さもない・残量を取れない・許可外
+        self.assertIsNone(weekly(claude, make_usage(claude_windows=[
+            {"id": "five_hour", "usedPercent": 10.0, "resetsAt": iso(60)},
+        ])))
+        self.assertIsNone(weekly(claude, make_usage(claude_windows=[{"id": "seven_day", "usedPercent": 10.0}])))
+        self.assertIsNone(weekly(claude, None))
+        self.assertIsNone(weekly("codex:gpt-x", usage))
+
+        # 複数アカウントは多いほう
+        self.assertEqual(weekly(gemini, make_usage(extra_accounts=[
+            {"id": f"a{used}:other{used}", "driver": "antigravity", "limits": {"checkedAt": iso(-1), "windows": [
+                {"id": "gemini-weekly", "kind": "weekly", "usedPercent": used, "resetsAt": iso(60)},
+            ]}}
+            for used in (80.0, 30.0)
+        ])), 70.0)
+
     # 9. --ignore-sqlite / SQLite 例外時の plan_exclusion 維持・警告・CLI 正常/タイムアウト・別インスタンス非波及
     def test_ignore_sqlite_corrupt_db_cli_io_and_instance_isolation(self) -> None:
         usage = make_usage(antigravity_windows=[{"id": "gemini-5h", "usedPercent": 10.0, "resetsAt": iso(60)}])
