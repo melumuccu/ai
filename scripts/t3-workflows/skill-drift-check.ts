@@ -56,8 +56,10 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 
 ## してよい操作（これ以外は禁止）
 
-1. 状態を見る: \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh --check\`
-1. \`~/projects/ai\` のブランチが \`main\` で、未コミットの変更がないときだけ: \`git -C ~/projects/ai pull --ff-only\`（ブランチと変更の有無を見る \`git status\` はよい）
+1. 状態を見る。次の 2 つを両方とも実行する
+   1. \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh --check\`
+   1. \`git -C ~/projects/ai diff --quiet origin/main -- scripts/sync-global-skills-for-home.sh\`（終了コード 1 なら、同期スクリプトが古いか編集中。次の操作で直してから同期する）
+1. \`git -C ~/projects/ai status\` で、ブランチが \`main\`、かつ未コミットの変更がないと分かったときだけ: \`git -C ~/projects/ai pull --ff-only\`。どちらかを満たさなければ何も変えず、直らないときとして報告する
 1. 同期する: \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh\`
 1. \`WARN:\` に出た skill を消す: \`npx -y skills@1.12.2 remove -g <名前> -y\`。次の 3 つをすべて満たすものだけ。1 つでも満たさなければ消さずに報告する
    1. 名前が \`^[a-z0-9][a-z0-9-]*$\` に合う。ほかの 2 つより先に確かめ、合わない名前はコマンドに入れない
@@ -73,7 +75,10 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 
 ## 直ったかの判断
 
-\`--check\` が終了コード 0 で終わり、\`OK:\` の行があり、\`WARN:\` の行がなければ直っている。直ったときは報告を送らない。
+最後に「状態を見る」の 2 つをもう一度実行する。次をすべて満たせば直っている。直ったときは報告を送らない。1 つでも満たさなければ直っていない。
+
+- \`--check\` が終了コード 0 で終わり、\`OK:\` の行があり、\`WARN:\` の行がない
+- \`git diff --quiet\` が終了コード 0 で終わる
 
 ## 直らないとき
 
@@ -93,7 +98,7 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 
 ## 終わり方
 
-\`fixed\`（直ったか）と \`reported\`（報告を送れたか）を返す。残作業がなければ、自分のスレッドを \`t3_thread_organize({ action: "settle" })\` で対応済みにして終える。`;
+\`fixed\`（直ったか）と \`reported\`（報告を送れたか）を返す。直ったときだけ、自分のスレッドを \`t3_thread_organize({ action: "settle" })\` で対応済みにして終える。報告を送ったときは対応済みにしない。`;
 
 // T3 サーバーの環境変数にある秘密の値を子プロセスへ渡さないため、要るものだけを写す
 const ENV_NAMES = ["HOME", "PATH", "USER", "LOGNAME", "TMPDIR", "LANG", "LC_ALL"];
@@ -209,7 +214,9 @@ async function pickModel(): Promise<Pick> {
   // 残量を取れなかったときも終了コードは 0 で、failOpen が true になる
   if (report?.failOpen !== false || !Array.isArray(report.results)) return NO_MODEL;
   const picks = MODEL_KEYS.map((key) => {
-    const row = report.results.find((item) => item?.model === MODELS[key].model);
+    const row = report.results.find(
+      (item) => item?.provider === MODELS[key].instanceId && item?.model === MODELS[key].model,
+    );
     const weekly = row?.weeklyRemainingPercent;
     return {
       key,

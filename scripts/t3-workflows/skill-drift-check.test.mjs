@@ -71,9 +71,11 @@ const fakeNpx = (body) =>
     { mode: 0o755 },
   );
 const npxRepairs = () => fakeNpx(`printf 'demo\\n' > "${CANONICAL}/demo/SKILL.md"`);
-const row = (model, weeklyRemainingPercent, available = true) => ({ model, weeklyRemainingPercent, available });
-const claude = (...args) => row("claude-haiku-5-5", ...args);
-const gemini = (...args) => row("gemini-helium", ...args);
+const row = (provider, model, weeklyRemainingPercent, available = true) => ({
+  provider, model, weeklyRemainingPercent, available,
+});
+const claude = (...args) => row("claudeAgent", "claude-haiku-5-5", ...args);
+const gemini = (...args) => row("antigravity", "gemini-helium", ...args);
 function modelScript(report = { failOpen: false, results: [claude(31), gemini(24)] }) {
   return `print(${JSON.stringify(JSON.stringify(report))})\n`;
 }
@@ -165,8 +167,7 @@ async function runWorkflow({ onSleep = () => {}, onAgent = () => {}, answer, bre
     }
     if (call.kind === "sleep") return onSleep();
     if (call.kind === "agent") {
-      onAgent(call.options);
-      return { outcome: "failed", reason: "secret output" };
+      return onAgent(call.options) ?? { outcome: "failed", reason: "secret output" };
     }
     if (call.kind === "ask") return answer?.(call.options);
   };
@@ -241,6 +242,14 @@ test("AI でも直らなければ内容を付けて質問し、答えがなけ�
   assert.ok(stopped);
 });
 
+test("AI が直ったと返しても、ずれが残っていれば質問する", async () => {
+  drift();
+  const onAgent = () => ({ outcome: "done", value: { fixed: true, reported: false } });
+  const { calls } = await runWorkflow({ onAgent });
+  assert.deepEqual(names(calls), [...TO_REPAIR, "report"]);
+  assert.match(question(calls).title, /ずれ 1 件/);
+});
+
 test("再検査を選ぶと検査し直した結果で終わる", async () => {
   drift();
   const { calls, value } = await runWorkflow({
@@ -271,6 +280,14 @@ for (const [name, results, expected] of [
     assert.equal(started((await runWorkflow()).calls).model.model, expected);
   });
 }
+
+test("同じモデル名でも、別のサービスの残量は使わない", async () => {
+  drift();
+  pushModelScript(
+    modelScript({ failOpen: false, results: [row("antigravity", "claude-haiku-5-5", 90), claude(10), gemini(20)] }),
+  );
+  assert.equal(started((await runWorkflow()).calls).model.model, "gemini-helium");
+});
 
 for (const [name, body] of [
   ["両方使えない", modelScript({ failOpen: false, results: [claude(3, false), gemini(0, false)] })],
