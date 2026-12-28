@@ -39,6 +39,7 @@ disable-model-invocation: true
 - [notice-close.md](references/notice-close.md): 同じタスクの古い知らせスレッドの settle
 - [traffic.md](references/traffic.md): 変更の交通整理（`領域:` の重なり、着工前ゲート、待機スレッド、同じ領域の [目視] ゲート、波及チェック、`[待機解除]`・`[追従]`・`[結合境界]`・`[目視保留]`）
 - [ledger.md](references/ledger.md): Mem0 作業一覧（`<repo>/t3-orchestrator`）の読み書き、`[引き継ぎ]`・`[照合]`
+- [unattended-report.md](references/unattended-report.md): 予定タスクや T3 workflow が起動した AI の報告の決まりと、期日のある用事の登録（オーケストレーター自身は、期日のある用事を登録するときだけ読む）
 
 ## 読み進め方
 
