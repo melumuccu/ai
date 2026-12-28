@@ -5,6 +5,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 SOURCE="melumuccu/ai"
+# 無人でも実行するため、乗っ取られた新しい版を自動で取り込まないよう固定する
+SKILLS_CLI="skills@1.12.2"
 AGENTS=(claude-code antigravity)
 CANONICAL_DIR="${HOME}/.agents/skills"
 # agent ごとに実際に読むディレクトリ。AGENTS と同じ順に並べる
@@ -77,7 +79,8 @@ link_t3_profiles() {
 }
 
 if [[ "${check_only}" == false ]]; then
-  npx -y skills add "${SOURCE}" -g -a "${AGENTS[@]}" -s '*' -y
+  # SSH の鍵は下の git fetch だけに使わせる
+  env -u SSH_AUTH_SOCK npx -y "${SKILLS_CLI}" add "${SOURCE}" -g -a "${AGENTS[@]}" -s '*' -y
   link_t3_profiles
 fi
 
@@ -136,7 +139,7 @@ for installed in "${CANONICAL_DIR}"/*/; do
     [[ "$(basename "${src}")" == "${name}" ]] && found=true && break
   done
   if [[ "${found}" == false ]]; then
-    echo "WARN: ${name} は origin/main の配布対象にない。不要なら npx skills remove -g ${name} -y" >&2
+    echo "WARN: ${name} は origin/main の配布対象にない。不要なら npx ${SKILLS_CLI} remove -g ${name} -y" >&2
   fi
 done
 

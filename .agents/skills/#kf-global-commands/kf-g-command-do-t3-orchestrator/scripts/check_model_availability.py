@@ -574,15 +574,17 @@ def evaluate_account_quota(
     model_leaf: str,
     min_remaining: float,
     now_utc: datetime.datetime,
-) -> tuple[bool, str | None, float | None, datetime.datetime | None, datetime.datetime | None, list[str], bool]:
+) -> tuple[
+    bool, str | None, float | None, datetime.datetime | None, datetime.datetime | None, list[str], bool, float | None
+]:
     """単一アカウントに対するクォータ窓評価。
 
-    戻り値: (blocked, reason, min_rem, earliest_reset, checked_at, warnings, evaluated_any_window)
+    戻り値: (blocked, reason, min_rem, earliest_reset, checked_at, warnings, evaluated_any_window, weekly_rem)
     """
     warnings: list[str] = []
     limits = account.get("limits")
     if not isinstance(limits, dict):
-        return False, None, None, None, None, warnings, False
+        return False, None, None, None, None, warnings, False, None
 
     checked_at = parse_iso_utc(limits.get("checkedAt"))
     if checked_at is not None:
@@ -592,7 +594,7 @@ def evaluate_account_quota(
 
     windows_raw = limits.get("windows")
     if not isinstance(windows_raw, list):
-        return False, None, None, None, checked_at, warnings, False
+        return False, None, None, None, checked_at, warnings, False, None
 
     selected_windows: list[dict[str, Any]] = []
     unknown_antigravity_model = False
@@ -644,12 +646,14 @@ def evaluate_account_quota(
     exhausted = False
     below = False
     min_rem: float | None = None
+    weekly_rem: float | None = None
     latest_exact_reset: datetime.datetime | None = None
     latest_upper_bound: datetime.datetime | None = None
     has_unbounded_missing_reset = False
 
     for w in selected_windows:
         resets_at = parse_iso_utc(w.get("resetsAt"))
+        is_weekly = str(w.get("kind", "")).lower() == "weekly" or str(w.get("id", "")).lower() == "seven_day"
         duration_mins = w.get("windowDurationMins")
         has_duration = is_finite_number(duration_mins) and float(duration_mins) > 0.0
 
@@ -659,11 +663,15 @@ def evaluate_account_quota(
             continue
 
         if resets_at is not None and resets_at <= now_utc:
+            if is_weekly:
+                weekly_rem = 100.0 if weekly_rem is None else weekly_rem
             continue
         upper_bound: datetime.datetime | None = None
         if resets_at is None and has_duration and checked_at is not None:
             upper_bound = checked_at + datetime.timedelta(minutes=float(duration_mins))
             if upper_bound <= now_utc:
+                if is_weekly:
+                    weekly_rem = 100.0 if weekly_rem is None else weekly_rem
                 continue
 
         used = w.get("usedPercent")
@@ -678,6 +686,8 @@ def evaluate_account_quota(
         evaluated_count += 1
         if min_rem is None or rem < min_rem:
             min_rem = rem
+        if is_weekly:
+            weekly_rem = rem if weekly_rem is None else min(weekly_rem, rem)
 
         if rem <= 0.0 or rem <= min_remaining:
             blocked_count += 1
@@ -704,14 +714,14 @@ def evaluate_account_quota(
     if unknown_antigravity_model:
         if evaluated_count > 0 and blocked_count == evaluated_count:
             reason = "quota_exhausted" if exhausted else "below_threshold"
-            return True, reason, min_rem, effective_account_reset, checked_at, warnings, True
-        return False, "unknown_model_window_mapping_fail_open", min_rem, None, checked_at, warnings, False
+            return True, reason, min_rem, effective_account_reset, checked_at, warnings, True, weekly_rem
+        return False, "unknown_model_window_mapping_fail_open", min_rem, None, checked_at, warnings, False, weekly_rem
 
     if exhausted:
-        return True, "quota_exhausted", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0
+        return True, "quota_exhausted", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0, weekly_rem
     if below:
-        return True, "below_threshold", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0
-    return False, None, min_rem, None, checked_at, warnings, evaluated_count > 0
+        return True, "below_threshold", min_rem, effective_account_reset, checked_at, warnings, evaluated_count > 0, weekly_rem
+    return False, None, min_rem, None, checked_at, warnings, evaluated_count > 0, weekly_rem
 
 
 def compute_window_propagations(
@@ -812,6 +822,7 @@ def evaluate_candidates(
                 "blockedBy": "plan_exclusion",
                 "reason": "unapproved_provider",
                 "minRemainingPercent": None,
+                "weeklyRemainingPercent": None,
                 "resetsAt": None,
                 "warnings": [],
             })
@@ -830,6 +841,7 @@ def evaluate_candidates(
                 "blockedBy": "plan_exclusion",
                 "reason": "metered_model_not_in_plan",
                 "minRemainingPercent": None,
+                "weeklyRemainingPercent": None,
                 "resetsAt": None,
                 "warnings": [],
             })
@@ -843,6 +855,7 @@ def evaluate_candidates(
         quota_blocked = False
         quota_reason: str | None = None
         quota_min_rem: float | None = None
+        weekly_rem: float | None = None
         quota_reset: datetime.datetime | None = None
         quota_checked_at: datetime.datetime | None = None
         quota_confirmed_remaining = False
@@ -858,9 +871,10 @@ def evaluate_candidates(
             ]
             for ev_item in account_evals:
                 warnings = merge_warnings(warnings, ev_item[5])
+            weekly_rem = max((item[7] for item in account_evals if item[7] is not None), default=None)
 
             if len(account_evals) == 1:
-                blocked, q_reason, q_min, q_reset, q_checked, _, eval_any = account_evals[0]
+                blocked, q_reason, q_min, q_reset, q_checked, _, eval_any, _ = account_evals[0]
                 quota_blocked = blocked
                 quota_reason = q_reason
                 quota_min_rem = q_min
@@ -957,6 +971,7 @@ def evaluate_candidates(
             "blockedBy": blocked_by,
             "reason": reason,
             "minRemainingPercent": rounded_rem,
+            "weeklyRemainingPercent": round(weekly_rem, 2) if weekly_rem is not None else None,
             "resetsAt": effective_reset,
             "warnings": warnings,
         })
