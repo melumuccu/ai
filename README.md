@@ -137,6 +137,7 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 1. `~/.t3/workflows/routines.ts` を消す
 1. `waiting` の用事は予定タスクに作り直す。`asked` の AI のスレッドへ、次の文を送る
    > workflow は止めた。`due-task-answer` は呼ばない。返事が延期なら、その日付の予定タスクを作ってから担当へ `[完成]` を送る。済んだ・やめるなら、そのまま `[完成]` を送って終える。この連絡は返事ではないので、返事が来るまで待つ
+1. 移し終えた行を `t3 workflow store delete <キー>` で消す（残すと、次に置いたときにまた知らせる）
 1. Dependabot と Mem0 の確認を予定タスクに戻す。期日のある用事の決まりも、予定タスクを使う形へ戻す
 
 ## サブエージェント 設定の sync 方法

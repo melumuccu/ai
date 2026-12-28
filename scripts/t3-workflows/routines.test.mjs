@@ -133,6 +133,8 @@ globalThis.T3 = {
   start: (workflow, payload, { key }) =>
     effect(async () => {
       assert.ok(workflow.options.payload.check(payload));
+      // 同じ key は同じ実行になる
+      if (startedRuns.some((run) => run.workflow === workflow.name && run.key === key)) return { runId: "run" };
       startedRuns.push({ workflow: workflow.name, payload, key });
       return { runId: "run" };
     }),
@@ -152,7 +154,7 @@ const date = (days) => {
 
 // 本体の yield* を 1 つずつ実行し、呼ばれた部品と終わり方を返す
 async function execute(name, payload = { scheduledAt: today.toISOString() }, handlers = {}) {
-  const { onAgent = () => undefined, answer = () => undefined, breakStep } = handlers;
+  const { onAgent = () => undefined, answer = () => undefined, breakStep, crash = false } = handlers;
   const { options, body } = definitions[name];
   assert.ok(options.payload.check(payload));
   const calls = [];
@@ -161,6 +163,8 @@ async function execute(name, payload = { scheduledAt: today.toISOString() }, han
     if (called.kind === "step") {
       if (called.name === breakStep) return { outcome: "failed", reason: "secret output" };
       const value = await called.effect.run();
+      // 結果を記録する直前に落ちると、同じ step がもう一度走る
+      if (crash) assert.deepEqual(await called.effect.run(), value, `${called.name} が 2 回目に違う結果を返す`);
       assert.ok(called.options.returns.check(value), `${called.name}: ${JSON.stringify(value)}`);
       return { outcome: "done", value };
     }
@@ -436,8 +440,10 @@ test("行がない用事と、ほかの台帳のキーは直さない", async ()
 
 test("返事の処理が失敗したら、直っていないと返す", async () => {
   rows.set(KEY, asked());
-  const { value } = await execute("due-task-answer", { key: KEY, outcome: "done", nextDate: null }, { breakStep: "answer" });
+  const { value } = await execute("due-task-answer", { key: KEY, outcome: "done", nextDate: null }, { breakStep: "check" });
   assert.equal(value.updated, false);
+  const saving = await execute("due-task-answer", { key: KEY, outcome: "done", nextDate: null }, { breakStep: "save" });
+  assert.equal(saving.value.updated, false);
 });
 
 // ---- 失敗を知らせる ----
@@ -599,6 +605,12 @@ test("AI が失敗したら台帳を変えず、3 回続いたときだけ知ら
   assert.ok(![...rows.keys()].some((key) => key.startsWith("dependency/")));
 });
 
+test("失敗のカードは、AI の 12 時間と合わせて翌朝の確認より前に終わる", async () => {
+  rows.set("routine-failure/dependency-fix/my-assistants", 2);
+  const { card } = await fix(null);
+  assert.equal(card.timeout, "10 hours");
+});
+
 const chosen = async () => (await fix([])).agent?.model;
 
 test("設定の先頭が使えれば、それを使う", async () => {
@@ -720,6 +732,37 @@ test("用事を知らせた結果を書けなければ知らせる", async () =>
   const { names } = await askTask(task(), { onAgent: (name) => (name === "ask" ? { outcome: "asked" } : { sent: true }), breakStep: "save" });
   assert.ok(names.includes("alert"));
 });
+
+test("終わった用事を台帳から消せなければ知らせる", async () => {
+  const { names } = await askTask(task({ failureCount: 2 }), { answer: () => "済んだ", breakStep: "close" });
+  assert.ok(names.includes("alert"));
+});
+
+// ---- 途中で落ちて、同じ step がもう一度走る ----
+
+for (const [name, payload, prepare, handlers = {}] of [
+  ["due-task-check", undefined, () => (rows.set(KEY, task()), rows.set("due-task/20270101-broken", "x"))],
+  ["due-task-ask", { key: KEY }, () => rows.set(KEY, task()), { onAgent: () => ({ outcome: "asked" }) }],
+  ["due-task-ask", { key: KEY }, () => rows.set(KEY, task())],
+  ["due-task-ask", { key: KEY }, () => rows.set(KEY, task({ failureCount: 2 }))],
+  ["due-task-answer", { key: KEY, outcome: "done", nextDate: null }, () => rows.set(KEY, asked())],
+  ["due-task-answer", { key: KEY, outcome: "later", nextDate: date(7) }, () => rows.set(KEY, asked())],
+  ["dependency-check", undefined, () => (setGitHub({ prs: lines([1]) }), rows.set("dependency/my-assistants/pr/1", "x"))],
+  ["dependency-fix", { repo: "my-assistants", items: [item("pr", 7)] }, () => rows.set("routine-failure/dependency-fix/my-assistants", 1)],
+  ["dependency-fix", { repo: "my-assistants", items: [item("pr", 7)] }, () => {}, { onAgent: () => ({ results: [result(7, "owner-wait")] }) }],
+  ["mem0-upstream-check", undefined, () => setUpstream("review_required"), { onAgent: () => ({ reported: true }) }],
+]) {
+  test(`${name}: どの step が 2 回走っても結果が同じ`, async () => {
+    const attempt = async (crash) => {
+      rows = new Map();
+      startedRuns = [];
+      prepare();
+      const { value, stopped, names } = await execute(name, payload, { ...handlers, crash });
+      return { value, stopped, names, rows: [...rows], startedRuns };
+    };
+    assert.deepEqual(await attempt(true), await attempt(false));
+  });
+}
 
 // ---- ほかのファイルとのそろい ----
 

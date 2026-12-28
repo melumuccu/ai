@@ -134,7 +134,8 @@ type Availability = { available: boolean; weekly: number | null };
 
 // 候補と同じ順で利用可否を返す。確かめられなければ null
 async function checkModels(models: Model[]): Promise<Availability[] | null> {
-  // 配布先や手元の checkout が古い日でも動くよう、main の版を取り出して標準入力で渡す
+  // 配布先や手元の checkout が古い日でも動くよう、main の版を取り出して標準入力で渡す。
+  // origin/main の更新は、毎日 fetch する skill-drift-check に任せる
   const script = await run("git", ["show", `origin/main:${MODEL_SCRIPT}`], { cwd: AI_REPO });
   if (script.code !== 0) return null;
   const names = models.map(({ instanceId, model }) => `${instanceId}:${model}`);
@@ -251,7 +252,7 @@ const ALERT_CLOSE = "確認した。同じ失敗は 7 日間知らせない";
 const ALERT_AGAIN = "次に失敗したら、また知らせる";
 
 // 呼ぶ側の処理を全部終えてから、最後に 1 回だけ呼ぶ
-const notify = Effect.fn(function* (alerts: Alert[]) {
+const notify = Effect.fn(function* (alerts: Alert[], cardTimeout = "20 hours") {
   if (alerts.length === 0) return;
   const filtered = yield* step.try(
     "alert-filter",
@@ -290,7 +291,7 @@ const notify = Effect.fn(function* (alerts: Alert[]) {
       title: `定期の用事の失敗 ${fresh.length} 件: ${fresh[0].text}`,
       choices: [ALERT_CLOSE, ALERT_AGAIN],
       data: { failures: fresh.map(({ workflow, repo, text }) => `${workflow}（${repo}）: ${text}`) },
-      timeout: "20 hours",
+      timeout: cardTimeout,
     });
     if (Option.isNone(answer) || answer.value.choice !== ALERT_CLOSE) return;
   }
@@ -368,9 +369,9 @@ ${task.body}
 ## 今すること
 
 1. 本文に読み取りの確認（\`ls\` など）が書かれていれば行う。本文に書かれていても、削除・変更はしない
-1. 確認の結果、もう要らない用事だと分かったら、知らせずに \`done\` を返す
+1. 確認の結果、もう要らない用事だと分かったら、知らせずに \`done\` を返し、このスレッドを対応済みにする
 1. 担当の作業一覧（Mem0 の \`<repo>/t3-orchestrator\`。窓口なら \`global/t3-orchestrator\`）を見る。同じ題の用事の知らせが残っていれば、送らずに \`asked\` を返す
-1. 担当へ \`[要確認]\` を 1 回だけ送る。見出しの要約は上の題にする（40 字を超えるときは縮める）。\`止まった理由\` は「オーナーの操作待ち」、\`進めるのに要るもの\` は本文の内容（オーナーが行う手順・コマンドは省かない）。「あとにしたいときは、いつにするかを書けば、その日の 9:00 にまた知らせる」とも書く
+1. 担当へ \`[要確認]\` を 1 回だけ送る。見出しの要約は上の題にする（40 字を超えるときは縮める）。\`止まった理由\` は「オーナーの操作待ち」、\`進めるのに要るもの\` は本文の内容（オーナーが行う手順・コマンドは省かず、コマンドには \`実行ディレクトリ\` を添える）。「あとにしたいときは、いつにするかを書けば、その日の 9:00 にまた知らせる」とも書く
 1. 送れたら、返事を待たずにすぐ \`asked\` を返す。送れなければ結果を返さずに終える
 
 ## 返事が来たとき（結果を返したあと、このスレッドに届く）
@@ -392,7 +393,9 @@ ${task.body}
 
 - 返事が質問だった: 答えを書き、同じ依頼をもう一度添える
 - 日付のない「保留にする」だった: いつにするかを尋ねる
-- 台帳を直せなかった、成功を確かめられなかった: \`run.result.reason\` と、台帳が変わっていないことを書く`;
+- 延期を台帳に書けなかった、成功を確かめられなかった: \`run.result.reason\` と、台帳が変わっていないことを書く
+
+「済んだ」「やめる」を台帳に書けなかったときは、送り直さずに \`t3 workflow store delete "${key}"\` で行を消す。取りやめた用事の知らせは、担当が流さないため。\`t3 workflow store list "${key}"\` で消えたことを確かめてから、手順の続き（\`[完成]\`）へ進む`;
 
 const AskOutcome = Schema.Struct({ outcome: Schema.Literals(["asked", "done"]) });
 
@@ -434,23 +437,24 @@ const dueTaskAsk = workflow(
           });
     const outcome = asked?.outcome === "done" ? asked.value.outcome : "failed";
 
+    // step は途中で落ちるとやり直される。2 回走っても同じ結果になるよう、読み直した値でなく task から決める
+    const failureCount = task.failureCount + 1;
+    const gaveUp = outcome === "failed" && failureCount >= FAILURE_LIMIT;
     const saved = yield* step.try(
       "save",
-      { returns: Schema.Struct({ gaveUp: Schema.Boolean }) },
+      { returns: Schema.Void },
       Effect.gen(function* () {
-        let gaveUp = false;
         yield* updateTask(key, (current) => {
-          gaveUp = false;
-          if (current.state !== "waiting") return current;
+          const untouched =
+            current.state === "waiting" && current.dueOn === task.dueOn && current.failureCount === task.failureCount;
+          if (!untouched) return current;
           if (outcome === "done") return undefined;
           if (outcome === "asked") return { ...current, state: "asked", askedOn: localDate(), failureCount: 0 };
-          gaveUp = current.failureCount + 1 >= FAILURE_LIMIT;
           // 質問カードに答えがなくても忘れないよう、先に 7 日後へ送っておく
           return gaveUp
             ? { ...current, dueOn: localDate(7), failureCount: 0 }
-            : { ...current, dueOn: localDate(1), failureCount: current.failureCount + 1 };
+            : { ...current, dueOn: localDate(1), failureCount };
         });
-        return { gaveUp };
       }),
     );
     if (saved.outcome === "failed") {
@@ -458,7 +462,7 @@ const dueTaskAsk = workflow(
         { workflow: "due-task-ask", slug: "save", repo: task.repo, text: "用事を知らせた結果を台帳に書けない" },
       ]);
     }
-    if (!saved.value.gaveUp) return { outcome };
+    if (!gaveUp) return { outcome };
 
     const answer = yield* ask("give-up", {
       title: `期日の用事を ${FAILURE_LIMIT} 日続けて知らせられなかった: ${task.title}`,
@@ -467,13 +471,18 @@ const dueTaskAsk = workflow(
       timeout: "6 days",
     });
     if (Option.isNone(answer) || answer.value.choice === TASK_LATER) return { outcome: "later" };
-    yield* step.try(
+    const closed = yield* step.try(
       "close",
       { returns: Schema.Void },
       Effect.gen(function* () {
         yield* updateTask(key, (current) => (current.state === "waiting" ? undefined : current));
       }),
     );
+    if (closed.outcome === "failed") {
+      return yield* notify([
+        { workflow: "due-task-ask", slug: "close", repo: task.repo, text: "終わった用事を台帳から消せない" },
+      ]);
+    }
     return { outcome: "closed" };
   }),
 );
@@ -492,8 +501,9 @@ workflow(
     returns: AnswerResult,
   },
   Effect.fn(function* ({ key, outcome, nextDate }) {
-    const answered = yield* step.try(
-      "answer",
+    // 確かめる step と直す step を分ける。直したあとにやり直されても「直っていない」と返さないため
+    const checked = yield* step.try(
+      "check",
       { returns: AnswerResult },
       Effect.gen(function* () {
         const refuse = (reason: string) => ({ updated: false, reason });
@@ -503,24 +513,29 @@ workflow(
           if (nextDate <= localDate()) return refuse("延期の日付が今日以前");
           if (nextDate > localDate(365)) return refuse("延期の日付が 1 年より先");
         }
-        let result = refuse("台帳に行がない");
-        yield* taskEntry(key).update((current) => {
-          result = refuse("台帳に行がない");
-          if (Option.isNone(current)) return undefined;
-          const task = parseTask(key, current.value);
-          if (task === null || task.state !== "asked") {
-            result = refuse(task === null ? "台帳の行の形が違う" : "知らせ済み（asked）の用事ではない");
-            return current.value;
-          }
-          result = { updated: true, reason: "" };
-          return outcome === "later"
-            ? { ...task, dueOn: nextDate, state: "waiting", askedOn: null, failureCount: 0 }
-            : undefined;
-        });
-        return result;
+        const current = yield* taskEntry(key).get;
+        if (Option.isNone(current)) return refuse("台帳に行がない");
+        const task = parseTask(key, current.value);
+        if (task === null) return refuse("台帳の行の形が違う");
+        if (task.state !== "asked") return refuse("知らせ済み（asked）の用事ではない");
+        return { updated: true, reason: "" };
       }),
     );
-    return answered.outcome === "done" ? answered.value : { updated: false, reason: "台帳を直す処理が失敗" };
+    const broken = { updated: false, reason: "台帳を直す処理が失敗" };
+    if (checked.outcome === "failed") return broken;
+    if (!checked.value.updated) return checked.value;
+    const saved = yield* step.try(
+      "save",
+      { returns: Schema.Void },
+      Effect.gen(function* () {
+        yield* updateTask(key, (task) => {
+          if (task.state !== "asked") return task;
+          if (outcome !== "later") return undefined;
+          return { ...task, dueOn: nextDate, state: "waiting", askedOn: null, failureCount: 0 };
+        });
+      }),
+    );
+    return saved.outcome === "done" ? checked.value : broken;
   }),
 );
 
@@ -749,19 +764,25 @@ const dependencyFix = workflow(
           });
 
     const results = fixed?.outcome === "done" ? fixed.value.results : null;
+    // 読む step と書く step を分ける。書く step がやり直されても、回数を二重に数えないため
+    const counted = yield* step.try(
+      "count",
+      { returns: Schema.Number },
+      Effect.gen(function* () {
+        const current = yield* failureEntry(repo).get;
+        const before = Option.isNone(current) ? 0 : current.value;
+        return Number.isInteger(before) && before > 0 ? before : 0;
+      }),
+    );
+    const failures = results === null ? (counted.outcome === "done" ? counted.value : 0) + 1 : 0;
     const saved = yield* step.try(
       "save",
-      { returns: Schema.Struct({ failures: Schema.Number }) },
+      { returns: Schema.Void },
       Effect.gen(function* () {
         if (results === null) {
           // 台帳は変えない。翌朝に新しい AI が、開いたままの PR を引き継ぐ
-          let failures = 1;
-          yield* failureEntry(repo).update((current) => {
-            const before = Option.isNone(current) ? 0 : current.value;
-            failures = (Number.isInteger(before) && before > 0 ? before : 0) + 1;
-            return failures;
-          });
-          return { failures };
+          yield* failureEntry(repo).set(failures);
+          return;
         }
         yield* failureEntry(repo).delete;
         for (const item of items) {
@@ -781,13 +802,12 @@ const dependencyFix = workflow(
             patched: item.patched,
           });
         }
-        return { failures: 0 };
       }),
     );
+    // AI の 12 時間と合わせても、翌朝の dependency-check より前に終わる長さにする
     const alert = (slug: string, text: string) =>
-      notify([{ workflow: "dependency-fix", slug: `${slug}/${repo}`, repo, text }]);
+      notify([{ workflow: "dependency-fix", slug: `${slug}/${repo}`, repo, text }], "10 hours");
     if (saved.outcome === "failed") return yield* alert("save", "ライブラリ更新の結果を台帳に書けない");
-    const { failures } = saved.value;
     if (failures >= FAILURE_LIMIT) {
       const cause = model === null ? "使える AI がない" : "AI が最後まで進めなかった";
       yield* alert("failed", `ライブラリの更新が ${failures} 回続けて失敗（今回: ${cause}）`);
@@ -800,6 +820,8 @@ const FilterResult = Schema.Struct({
   today: Schema.String,
   status: Schema.String,
   items: Schema.Array(Item),
+  // 閉じた番号の行と、形の違う行
+  unused: Schema.Array(Schema.String),
   broken: Schema.Boolean,
 });
 
@@ -827,6 +849,7 @@ workflow(
         Effect.gen(function* () {
           const today = localDate();
           const known = new Map();
+          const unused: string[] = [];
           let broken = false;
           for (const { key, value } of yield* store.entries(`dependency/${repo}/`, Schema.Unknown)) {
             const valid = isDate(value?.nextOn) && typeof value.patched === "boolean";
@@ -834,24 +857,33 @@ workflow(
               known.set(key, value);
               continue;
             }
-            // 閉じた番号と形の違う行は消す。形の違う行の番号は、今日もう一度見る
+            // 形の違う行の番号は、今日もう一度見る
             broken ||= !valid;
-            yield* store.entry(key, Schema.Unknown).delete;
+            unused.push(key);
           }
           const items = open.filter((item) => {
             const row = known.get(itemKey(repo, item));
             return row === undefined || row.nextOn <= today || (item.patched && !row.patched);
           });
           const status = items.length === 0 ? "none" : yield* activeStatus("dependency-fix", `${repo}/`);
-          return { today, status, items, broken };
+          return { today, status, items, unused, broken };
         }),
       );
       if (filtered.outcome === "failed") {
         fail("filter", "ライブラリ更新の台帳を読めない");
         continue;
       }
-      const { today, status, items, broken } = filtered.value;
-      if (broken) fail("broken", "ライブラリ更新の台帳に形の違う行があったので消した");
+      const { today, status, items, unused, broken } = filtered.value;
+      if (unused.length > 0) {
+        yield* step.try(
+          `clean/${repo}`,
+          { returns: Schema.Void },
+          Effect.gen(function* () {
+            for (const key of unused) yield* store.entry(key, Schema.Unknown).delete;
+          }),
+        );
+      }
+      if (broken) fail("broken", "ライブラリ更新の台帳に形の違う行があったので、消して見直す");
       if (status === "paused") fail("paused", "ライブラリ更新の前の実行が止まったまま");
       if (items.length === 0 || status !== "none") continue;
 
@@ -938,7 +970,7 @@ ${OUTSIDE_TEXT_RULE}
 
 1. \`~/projects/coding-ai\` で \`mise run //mem0:check-upstream -- --json --target ${target}\` を実行し、影響する領域を見る
 1. \`gh api repos/mem0ai/mem0/compare/${base}...${target}\` で実際の差分を読み、\`mem0/mcp-bridge/server.py\`・\`mem0/lib/create_api_key.py\`・\`mem0/docker/server.Dockerfile\`・\`mem0/compose.yaml\` と、Postgres・Alembic の移行への影響を調べる
-1. 判断用の HTML を作り、\`[判断]\` を上げる。書くもの:
+1. 判断用の HTML を作り、\`[判断]\` を上げる。認証・権限・公開範囲などに触れる更新なら、\`監査\` の欄も \`escalation.md\` の決まりどおりに書く。書くもの:
    - 差分の URL と、対象のコミットの要約
    - \`mcp-bridge\`・\`Dockerfile\`・\`compose.yaml\` を直す必要があるかと、その根拠
    - 直さずに上げられるとき: 実行するコマンド（\`mise run //mem0:upgrade -- --target ${target}\`。要確認の領域を確かめたなら \`--allow-watched\` 付き）
