@@ -359,6 +359,24 @@ test("skills の版は、同期スクリプトと AI への指示文でそろっ
   assert.deepEqual([...new Set(brief.match(/skills@[\d.]+/g))], [pinned]);
 });
 
+test("AI への指示文は、同期スクリプトを動かす前に origin/main と照合させる", async () => {
+  drift();
+  const { brief } = started((await runWorkflow()).calls);
+  const steps = [
+    "`git -C ~/projects/ai fetch -q origin main`",
+    `\`git -C ~/projects/ai diff --quiet origin/main -- ${SCRIPT}\``,
+    `\`bash ~/projects/ai/${SCRIPT} --check\``,
+    `だったときだけ、同期する: \`bash ~/projects/ai/${SCRIPT}\``,
+  ];
+  const positions = steps.map((step) => brief.indexOf(step));
+  assert.ok(!positions.includes(-1), JSON.stringify(positions));
+  assert.deepEqual(positions, positions.toSorted((a, b) => a - b));
+  // 同期スクリプトを動かす指示は、照合のあとの 2 か所だけ
+  assert.equal(brief.split(`bash ~/projects/ai/${SCRIPT}`).length - 1, 2);
+  // npx には SSH の鍵の窓口を渡さない
+  assert.doesNotMatch(brief, /(?<!env -u SSH_AUTH_SOCK )npx /);
+});
+
 test("main から消えた skill の残りもずれとして知らせる", async () => {
   mkdirSync(join(CANONICAL, "removed"));
   const { calls } = await runWorkflow();

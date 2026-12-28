@@ -56,12 +56,13 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 
 ## してよい操作（これ以外は禁止）
 
-1. 状態を見る。次の 2 つを両方とも実行する
+1. 状態を見る。次の順に実行し、前のコマンドが終了コード 0 で終わったときだけ次へ進む
+   1. \`git -C ~/projects/ai fetch -q origin main\`（失敗したら、直らないときとして報告する）
+   1. \`git -C ~/projects/ai diff --quiet origin/main -- scripts/sync-global-skills-for-home.sh\`（0 でなければ、同期スクリプトが古いか編集中。同期スクリプトは \`--check\` も含めて動かさず、次の操作へ進む）
    1. \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh --check\`
-   1. \`git -C ~/projects/ai diff --quiet origin/main -- scripts/sync-global-skills-for-home.sh\`（終了コード 1 なら、同期スクリプトが古いか編集中。次の操作で直してから同期する）
-1. \`git -C ~/projects/ai status\` で、ブランチが \`main\`、かつ未コミットの変更がないと分かったときだけ: \`git -C ~/projects/ai pull --ff-only\`。どちらかを満たさなければ何も変えず、直らないときとして報告する
-1. 同期する: \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh\`
-1. \`WARN:\` に出た skill を消す: \`npx -y skills@1.12.2 remove -g <名前> -y\`。次の 3 つをすべて満たすものだけ。1 つでも満たさなければ消さずに報告する
+1. \`git -C ~/projects/ai status\` で、ブランチが \`main\`、かつ未コミットの変更がないと分かったときだけ: \`git -C ~/projects/ai pull --ff-only\`。どちらかを満たさなければ何も変えず、直らないときとして報告する。\`pull\` のあとは「状態を見る」をやり直す。\`pull\` が失敗したとき、やり直しても \`git diff --quiet\` が 0 にならないときは、同期スクリプトを動かさずに報告する
+1. 直前の「状態を見る」で \`git diff --quiet\` が終了コード 0 だったときだけ、同期する: \`bash ~/projects/ai/scripts/sync-global-skills-for-home.sh\`
+1. \`WARN:\` に出た skill を消す: \`env -u SSH_AUTH_SOCK npx -y skills@1.12.2 remove -g <名前> -y\`。次の 3 つをすべて満たすものだけ。1 つでも満たさなければ消さずに報告する
    1. 名前が \`^[a-z0-9][a-z0-9-]*$\` に合う。ほかの 2 つより先に確かめ、合わない名前はコマンドに入れない
    1. \`jq -r '.skills["<名前>"].source' ~/.agents/.skill-lock.json\` が \`melumuccu/ai\`
    1. \`git -C ~/projects/ai log --oneline -1 origin/main -- '.agents/skills/#kf-global/<名前>/SKILL.md' '.agents/skills/#kf-global-commands/<名前>/SKILL.md' '.agents-external-skills/<名前>/SKILL.md'\` が 1 行を返す
@@ -75,7 +76,7 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 
 ## 直ったかの判断
 
-最後に「状態を見る」の 2 つをもう一度実行する。次をすべて満たせば直っている。直ったときは報告を送らない。1 つでも満たさなければ直っていない。
+最後に「状態を見る」をもう一度実行する。次をすべて満たせば直っている。直ったときは報告を送らない。1 つでも満たさなければ直っていない。
 
 - \`--check\` が終了コード 0 で終わり、\`OK:\` の行があり、\`WARN:\` の行がない
 - \`git diff --quiet\` が終了コード 0 で終わる
@@ -93,7 +94,7 @@ const REPAIR_BRIEF = `この Mac に配布した skill が melumuccu/ai の main
 - **進めるのに要るもの**: <人の判断や操作>
 \`\`\`\`
 
-- 人に実行してもらうコマンドがあれば、\`- **実行ディレクトリ**: <パス>\` も書く
+- 人に実行してもらうコマンドがあれば、\`- **実行ディレクトリ**: <絶対パス>\`（どこでもよければ \`不問（絶対パスのみ）\`）も書く
 - コマンドの結果で書いてよいのは、終了コードと \`NG:\`・\`WARN:\` の行だけ（20 行・1 行 200 字まで、コード表記で囲む）。生の出力の全文・トークン・メールアドレスは貼らない
 
 ## 終わり方
