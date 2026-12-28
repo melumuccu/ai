@@ -89,6 +89,57 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 - 「検査スクリプトが古い、または編集中」と出たとき: `git -C ~/projects/ai diff origin/main -- scripts/sync-global-skills-for-home.sh` で差分を確かめてから `pull --ff-only` する
 - 止めるとき: 未完了の実行を `t3 workflow cancel <run>` で止め、`~/.t3/workflows/skill-drift-check.ts` を消す
 
+## 定期の用事を T3 workflow で動かす
+
+[scripts/t3-workflows/routines.ts](scripts/t3-workflows/routines.ts) に、決まった時刻に動く用事をまとめている。確認はコードだけで行い、要るときだけ AI を起動する。
+
+| workflow | いつ | すること |
+| --- | --- | --- |
+| `due-task-check` | 毎日 9:00 | 期日の来た用事を台帳から探し、`due-task-ask` を始める |
+| `due-task-ask` | 上から | 軽いモデルの AI が、担当のオーケストレーターへ `[要確認]` を 1 回送る |
+| `due-task-answer` | 返事を受けた AI から | 済んだ・延期・やめるを台帳に書く |
+| `dependency-check` | 毎日 8:00 | `my-assistants` と `coding-ai` の Dependabot の通知と PR を番号だけ調べ、見るものがあれば `dependency-fix` を始める |
+| `dependency-fix` | 上から | 作業用モデルの AI が、確認・修正・マージ・報告まで進める |
+| `mem0-upstream-check` | 毎週月曜 9:00 | Mem0 の公式更新を調べ、候補があるときだけ作業用モデルの AI が影響を調べて `[判断]` を上げる |
+
+- 期日のある用事の登録と、AI の報告の決まりは、`kf-g-command-do-t3-orchestrator` の `references/unattended-report.md` にある
+- 期日の用事に返事がなくても催促しない。知らせて 14 日たったものは、`due-task-check` の結果の `unanswered` に出る
+- AI は全権限（`full-access`）で動く。してよいことは指示文で絞るだけで、技術的な制限ではない
+- 軽いモデルは `LIGHT_MODELS` に書く（`skill-drift-check.ts` とそろえる）。作業用モデルは、`coding-ai` のダッシュボードの設定の `worker` から使えるものを上から選ぶ
+- 失敗は、軽いモデルの AI が担当へ知らせる。送れなければ Workflows 画面に質問を出す。同じ失敗は 7 日に 1 回だけ知らせる
+
+台帳は T3 の `store` にある。
+
+| キー | 中身 |
+| --- | --- |
+| `due-task/` | 期日のある用事 |
+| `dependency/` | 後回しにした通知・PR と、次に見る日 |
+| `mem0-upstream/reported` | 報告済みの Mem0 の候補の commit |
+| `routine-alert/`・`routine-failure/` | 失敗を最後に知らせた日と、続けて失敗した回数 |
+
+置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ）:
+
+```sh
+git -C ~/projects/ai pull --ff-only
+cp ~/projects/ai/scripts/t3-workflows/routines.ts ~/.t3/workflows/
+```
+
+手動で動かす（`--key` は毎回変える。`due-task-check`・`mem0-upstream-check` も同じ）:
+
+```sh
+t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" --key "manual-$(date +%Y%m%d-%H%M%S)"
+```
+
+止めるとき:
+
+1. 未完了の実行を `t3 workflow list` で探し、`t3 workflow cancel <run>` で止める
+1. `t3 workflow store list due-task/` を控える。`asked`（返事待ち）の用事は、`due-task-ask` の実行を `t3 workflow show <run>` で見て、AI のスレッドも控える
+1. `~/.t3/workflows/routines.ts` を消す
+1. `waiting` の用事は予定タスクに作り直す。`asked` の AI のスレッドへ、次の文を送る
+   > workflow は止めた。`due-task-answer` は呼ばない。返事が延期なら、その日付の予定タスクを作ってから担当へ `[完成]` を送る。済んだ・やめるなら、そのまま `[完成]` を送って終える。この連絡は返事ではないので、返事が来るまで待つ
+1. 移し終えた行を `t3 workflow store delete <キー>` で消す（残すと、次に置いたときにまた知らせる）
+1. Dependabot と Mem0 の確認を予定タスクに戻す。期日のある用事の決まりも、予定タスクを使う形へ戻す
+
 ## サブエージェント 設定の sync 方法
 
 ### Cursor
