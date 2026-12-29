@@ -26,4 +26,4 @@
 - `diagram-design`（MIT。著作権表示は repo 直下の `THIRD_PARTY_NOTICES.md`）
 - `skill-creator`（ライセンスはフォルダの中の `LICENSE.txt`）
 
-更新は T3 workflow `skill-update-check` が毎週見つけ、`skill-update-import` が取り込む。手で写さない（repo 直下の `README.md` の「定期の用事を T3 workflow で動かす」）。`sources.json` の `ref` は版の名前。リリースのない `skill-creator` は、フォルダを変えた commit が本家の本流の最初から何番目かを `v0.0.<番号>` で表す
+更新は T3 workflow `skill-update-check` が毎週見つけ、`skill-update-import` が取り込む。手で写さない（repo 直下の `README.md` の「定期の用事を T3 workflow で動かす」）。`sources.json` の `ref` は版の名前。リリースのない `skill-creator` は、フォルダを変えた commit が本家の本流の最初から何番目かを `v0.0.<番号>` で表す。

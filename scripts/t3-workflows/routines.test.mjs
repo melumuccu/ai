@@ -1294,6 +1294,7 @@ for (const [name, title, setup, started, marks = []] of [
   ["skill-creator", "手元と同じ", { releases: COMMITS, ours: 1, seen: settled }],
   ["skill-creator", "見つけて 7 日たった commit", { releases: COMMITS, seen: settled }, "v0.0.2"],
   ["skill-creator", "見つけて 6 日の commit", { releases: COMMITS, seen: { "v0.0.1": 40, "v0.0.2": 6 } }],
+  ["skill-creator", "通信が増えた commit", { releases: [COMMITS[0], release("0.0.2", 0, { files: skillFiles("0.0.2", { "scripts/check.py": "import urllib\n" }) })], seen: settled }, "v0.0.2", ["code"]],
   ["skill-creator", "待つ間に次の commit が来ても数え直さない", { releases: [...COMMITS, release("0.0.3", 0)], seen: settled }, "v0.0.2"],
 ]) {
   test(`足した ${name}: ${title} → ${started ?? "始めない"}${marks.map((mark) => `・${mark}`).join("")}`, async () => {
@@ -1360,7 +1361,7 @@ for (const [name, project, expected, unexpected] of [
   ], /sync-external-skills|動かして失敗したとき|リリースはない|THIRD_PARTY/],
   ["diagram-design", AI, [
     /archive "[0-9a-f]{40}:skills\/diagram-design" \| tar -x -C \.agents\/on-demand-skills\/diagram-design/, /self_check\.py/,
-    /THIRD_PARTY_NOTICES\.md/, /pull --ff-only/, /sources\.json` の `diagram-design`/,
+    /直す箇所・直したあとの文も返す/, /先にマージする。`origin\/main` が進んでいれば/, /pull --ff-only/, /sources\.json` の `diagram-design`/,
   ], /sync-external-skills|skills@|リリースはない/],
   ["skill-creator", AI, [
     /本家にリリースはない/, /parse_skill_md/, /pull --ff-only/, /`ref` を `v0\.0\.2`/,
@@ -1373,6 +1374,7 @@ for (const [name, project, expected, unexpected] of [
     assert.equal(agent.project, project);
     for (const pattern of expected) assert.match(agent.brief, pattern);
     assert.doesNotMatch(agent.brief, unexpected);
+    assert.doesNotMatch(agent.brief, /--force/, "force push を事前に聞く決まりの repo がある");
     assert.doesNotMatch(agent.brief, /undefined|\[object/);
   });
 }
@@ -1386,6 +1388,7 @@ for (const [name, title, setup, reason, repo] of [
   ["obsidian-skills", "ai の PR の番号", { pull: { ...MERGED.pull, repo: "melumuccu/ai" } }, /取り込みの PR ではない/, "my-assistants"],
   ["diagram-design", "記録のほかの項目に触っている", { touched: true }, /sources\.json のほかの項目/, "ai"],
   ["diagram-design", "lock に触っている", { files: [...FILES_OF["diagram-design"], "skills-lock.json"] }, /ほかのファイル/, "ai"],
+  ["skill-creator", "隣の指示書に触っている", { files: [...FILES_OF["skill-creator"], `${FIGURE_FOLDER}/SKILL.md`] }, /ほかのファイル/, "ai"],
   ["diagram-design", "手元へ反映していない", { before: () => git(AI, "reset", "-q", "--hard", "HEAD~1") }, /~\/projects\/ai に入っていない/, "ai"],
   ["diagram-design", "手元のフォルダに変更がある", { before: () => write(join(AI, FIGURE_FOLDER, "x.md"), "x") }, /~\/projects\/ai に入っていない/, "ai"],
 ]) {
