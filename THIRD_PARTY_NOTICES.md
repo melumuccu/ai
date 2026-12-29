@@ -6,7 +6,7 @@
 
 - 取り込み先: `.agents/on-demand-skills/diagram-design/`
 - 上流: https://github.com/cathrynlavery/diagram-design の `skills/diagram-design/`
-- commit: `987b52658a9dd4f1677a9fdd44c26c41d259bda4`
+- commit: `.agents/on-demand-skills/sources.json` の `diagram-design` の項目
 - 中身は上流のまま（変更なし）
 
 ### 権利未確認のロゴ

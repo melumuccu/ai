@@ -716,9 +716,19 @@ test("mise に SSH の鍵の窓口とサーバーの秘密を渡さない", asyn
 
 // ---- 借りた指示書の更新 ----
 
-const REPO_OF = { "gh-stack": "github/gh-stack", yomiyasu: "nanaism/yomiyasu" };
-const ID_OF = { "gh-stack": 1151630728, yomiyasu: 1397771878 };
+const REPO_OF = {
+  "gh-stack": "github/gh-stack", yomiyasu: "nanaism/yomiyasu", "obsidian-skills": "obsidianmd/obsidian-skills",
+  "diagram-design": "cathrynlavery/diagram-design", "skill-creator": "anthropics/skills",
+};
+const ID_OF = {
+  "gh-stack": 1151630728, yomiyasu: 1397771878, "obsidian-skills": 1126947080, "diagram-design": 1212769188, "skill-creator": 1061953414,
+};
+const OBSIDIAN = ["obsidian-markdown", "obsidian-bases", "json-canvas", "obsidian-cli"];
+const foldersOf = (name) =>
+  name === "obsidian-skills" ? OBSIDIAN.map((skill) => `plugins/obsidian/skills/${skill}`) : [`skills/${name}`];
 const AI = join(HOME, "projects/ai");
+const ASSISTANTS = join(HOME, "projects/my-assistants");
+createRepo("my-assistants", { "AGENTS.md": "決まり\n" });
 write(join(HOME, ".gitconfig"), `[url "${HOME}/upstream/"]\n\tinsteadOf = https://github.com/\n`);
 process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = "2026-12-01T00:00:00Z";
 
@@ -727,8 +737,10 @@ const skillText = (version, { description = "説明", body = "" } = {}) =>
 const skillFiles = (version, extra = {}) => ({
   "SKILL.md": skillText(version), "scripts/check.py": `print("${version}")\n`, "references/words.txt": `語 ${version}\n`, ...extra,
 });
-const release = (version, days, { files = skillFiles(version), root = { LICENSE: "MIT\n" }, link, orphan, executable } = {}) =>
-  ({ tag: `v${version}`, days, files, root, link, orphan, executable });
+// only は、指示書が 2 つ以上あるとき、1 つだけ違う中身にするもの。side は、脇道で進めてから本流へ合わせる版
+const release = (version, days, { tag = `v${version}`, files = skillFiles(version), root = { LICENSE: "MIT\n" }, link, orphan, executable, only = {}, side, untagged } = {}) =>
+  ({ tag, days, files, root, link, orphan, executable, only, side, untagged });
+const filesIn = ({ files, only = {} }, folder) => only[folder.split("/").at(-1)] ?? files;
 
 // 同じ中身なら作り直さない。git の起動が、このテストの時間の大半を占めるため
 const built = new Map();
@@ -746,38 +758,55 @@ function buildUpstream(name, releases) {
   mkdirSync(folder, { recursive: true });
   git(folder, "init", "-q", "-b", "main");
   const commits = {};
-  for (const { tag, files, root, link, orphan, executable } of releases) {
+  for (const item of releases) {
+    const { tag, root, link, orphan, executable, side } = item;
+    if (side) git(folder, "checkout", "-q", "-b", `side-${tag}`);
     if (orphan) git(folder, "checkout", "-q", "--orphan", tag);
     for (const entry of readdirSync(folder)) if (entry !== ".git") rmSync(join(folder, entry), { recursive: true });
     for (const [path, text] of Object.entries(root)) write(join(folder, path), text);
-    for (const [path, text] of Object.entries(files)) write(join(folder, "skills", name, path), text);
+    for (const target of foldersOf(name)) {
+      for (const [path, text] of Object.entries(filesIn(item, target))) write(join(folder, target, path), text);
+    }
     if (link) symlinkSync("SKILL.md", join(folder, "skills", name, link));
     if (executable) chmodSync(join(folder, "skills", name, executable), 0o755);
     git(folder, "add", "-A");
     git(folder, "commit", "-q", "--allow-empty", "-m", tag);
-    git(folder, "tag", tag);
-  }
-  for (const line of String(git(folder, "show-ref", "--tags")).trim().split("\n")) {
-    const [commit, ref] = line.split(" ");
-    commits[ref.slice("refs/tags/".length)] = commit;
+    if (side) {
+      git(folder, "commit", "-q", "--allow-empty", "-m", "脇道の 2 つ目");
+      git(folder, "checkout", "-q", "main");
+      git(folder, "merge", "-q", "--no-ff", "-m", tag, `side-${tag}`);
+    }
+    commits[tag] = String(git(folder, "rev-parse", "HEAD")).trim();
+    if (!item.untagged) git(folder, "tag", tag);
   }
   return commits;
 }
 
-// main に入っている写し
-function setOurs(skills) {
-  const lock = { skills: {} };
-  for (const [name, { files, commit }] of Object.entries(skills)) {
-    lock.skills[name] = { commit };
-    for (const root of [".agents/skills", ".agents-external-skills"]) {
-      rmSync(join(AI, root, name), { recursive: true, force: true });
-      for (const [path, text] of Object.entries(files)) write(join(AI, root, name, path), text);
-    }
+// main に入っている写し。own の取り込みを、最後の 1 つの commit にする。touched なら、その commit でほかの項目も変える
+function commitSkills(home, recordFile, folders, record, own, touched = false) {
+  const before = { skills: { ...record.skills, other: { commit: touched ? "a" : "b" } } };
+  for (const skill of own) before.skills[skill] = { commit: "before" };
+  write(join(home, recordFile), JSON.stringify(before));
+  git(home, "add", "-A");
+  git(home, "commit", "-q", "--allow-empty", "-m", "before");
+  for (const [folder, files] of Object.entries(folders)) {
+    rmSync(join(home, folder), { recursive: true, force: true });
+    for (const [path, text] of Object.entries(files)) write(join(home, folder, path), text);
   }
-  write(join(AI, "skills-lock.json"), JSON.stringify(lock));
-  git(AI, "add", "-A");
-  git(AI, "commit", "-q", "--allow-empty", "-m", "skills");
-  git(AI, "push", "-q", "origin", "main");
+  // 並び順だけの違いは、ほかの項目の変更に数えない
+  write(join(home, recordFile), JSON.stringify({ skills: { other: { commit: "b" }, ...record.skills } }));
+  git(home, "add", "-A");
+  git(home, "commit", "-q", "--allow-empty", "-m", "skills");
+  git(home, "push", "-q", "-f", "origin", "main");
+}
+function setOurs(skills, touched) {
+  const record = { skills: {} };
+  const folders = {};
+  for (const [name, { files, commit }] of Object.entries(skills)) {
+    record.skills[name] = { commit };
+    for (const root of [".agents/skills", ".agents-external-skills"]) folders[`${root}/${name}`] = files;
+  }
+  commitSkills(AI, "skills-lock.json", folders, record, ["yomiyasu"], touched);
 }
 
 const OLD = release("3.4.1", 40);
@@ -787,29 +816,63 @@ const published = (days) => new Date(today.getTime() - days * DAY_MS).toISOStrin
 let commitOf;
 
 // gh-stack は、指定がなければ最新のまま
-function setSkills({ yomiyasu = [OLD, NEW], ghStack = [release("0.3.0", 60)], ours = 0, oursGhStack = 0, base, github = {} } = {}) {
+function setSkills({ yomiyasu = [OLD, NEW], ghStack = [release("0.3.0", 60)], ours = 0, oursGhStack = 0, base, touched, github = {} } = {}) {
   commitOf = createUpstream("yomiyasu", yomiyasu);
   const stackCommits = createUpstream("gh-stack", ghStack);
   const skills = {
     yomiyasu: { files: yomiyasu[ours].files, commit: base ?? commitOf[yomiyasu[ours].tag] },
     "gh-stack": { files: ghStack[oursGhStack].files, commit: stackCommits[ghStack[oursGhStack].tag] },
   };
-  reuse("ours", skills, () => setOurs(skills));
-  setSkillGitHub({ yomiyasu, "gh-stack": ghStack }, github);
+  reuse("ours", { skills, touched }, () => setOurs(skills, touched));
+  const added = Object.fromEntries(Object.keys(LATEST).map((name) => [name, setAdded(name)]));
+  setSkillGitHub({ yomiyasu, "gh-stack": ghStack, ...added }, github);
 }
 
-function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES } = {}) {
-  const { state = "open", merged = false, base = "main", head = "skill-update/yomiyasu", repo = "melumuccu/ai", count = files.length } = pull;
+// 足した 3 件。指定がなければ最新のまま
+const LATEST = {
+  "obsidian-skills": [release("1.2.3", 60, { tag: "1.2.3" })],
+  "diagram-design": [release("2.6.286", 60)],
+  "skill-creator": [release("0.0.1", 60)],
+};
+const placeOf = (name) =>
+  name === "obsidian-skills"
+    ? { home: ASSISTANTS, slug: "melumuccu/my-assistants", parent: ".claude/skills", recordFile: "skills-lock.json" }
+    : { home: AI, slug: "melumuccu/ai", parent: ".agents/on-demand-skills", recordFile: ".agents/on-demand-skills/sources.json" };
+let addedCommits;
+function setAdded(name, { releases = LATEST[name], ours = 0, only, recorded, bases = {}, touched } = {}) {
+  const commits = createUpstream(name, releases);
+  const now = { ...releases[ours], only: only ?? releases[ours].only };
+  const { home, parent, recordFile } = placeOf(name);
+  const input = { now, commit: commits[recorded ?? now.tag], bases, touched };
+  reuse(`ours/${name}`, input, () => {
+    const file = join(home, recordFile);
+    const record = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { skills: {} };
+    const folders = {};
+    const own = foldersOf(name).map((folder) => folder.split("/").at(-1));
+    for (const [index, folder] of foldersOf(name).entries()) {
+      folders[`${parent}/${own[index]}`] = filesIn(now, folder);
+      record.skills[own[index]] = { commit: own[index] in bases ? bases[own[index]] : input.commit };
+    }
+    commitSkills(home, recordFile, folders, record, own, touched);
+  });
+  if (releases !== LATEST[name]) addedCommits = commits;
+  return releases;
+}
+
+function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES, of = "yomiyasu" } = {}) {
+  const { home, slug, recordFile } = of === "yomiyasu" ? { ...placeOf(of), recordFile: "skills-lock.json" } : placeOf(of);
+  const { state = "open", merged = false, base = "main", head = `skill-update/${of}`, repo = slug, count = files.length } = pull;
+  const mergeCommit = String(git(home, "log", "-1", "--format=%H", "origin/main", "--", recordFile)).trim();
   const cases = Object.entries(releases).flatMap(([name, list]) => [
     `"api repos/${REPO_OF[name]} "*) printf '%s\\t%s\\n' '${ids[name]}' '${REPO_OF[name]}';;`,
-    `"api repos/${REPO_OF[name]}/releases"*) printf '%s\\n' '${[...list].reverse().map(({ tag, days }) => `${tag}\t${published(days)}`).join("\n")}';;`,
+    `"api repos/${REPO_OF[name]}/releases"*) printf '%s\\n' '${[...list].reverse().filter(({ untagged }) => !untagged).map(({ tag, days }) => `${tag}\t${published(days)}`).join("\n")}';;`,
   ]);
   fake(
     "gh",
     `case "$*" in ${broken ? `*${broken}*) echo secret output; exit 1;;` : ""}
 ${cases.join("\n")}
-"api repos/melumuccu/ai/pulls/7 "*) printf '%s\\n' '${[state, merged, base, head, repo, count].join("\t")}';;
-"api --paginate repos/melumuccu/ai/pulls/7/files"*) printf '%s\\n' '${files.map((file) => JSON.stringify([file, null].flat().slice(0, 2))).join("\n")}';;
+"api repos/${slug}/pulls/7 "*) printf '%s\\n' '${[state, merged, base, head, repo, count, mergeCommit].join("\t")}';;
+"api --paginate repos/${slug}/pulls/7/files"*) printf '%s\\n' '${files.map((file) => JSON.stringify([file, null].flat().slice(0, 2))).join("\n")}';;
 "extension list") printf 'gh stack\\tgithub/gh-stack\\t%s\\n' '${extension}';;
 *) exit 9;;
 esac`,
@@ -1014,8 +1077,8 @@ for (const [name, next, marks, base] of [
 
 // ---- 借りた指示書の更新: 取り込み ----
 
-const importSkill = (returned, github = {}, { ours = 1, marks = [], ...handlers } = {}) => {
-  setSkills({ ours, github });
+const importSkill = (returned, github = {}, { ours = 1, marks = [], base, touched, ...handlers } = {}) => {
+  setSkills({ ours, base, touched, github });
   const target = { name: "yomiyasu", tag: "v3.6.0", commit: commitOf["v3.6.0"], marks };
   return execute("skill-update-import", target, {
     onAgent: (name) => (name === "import" ? returned : { sent: true }), ...handlers,
@@ -1061,6 +1124,8 @@ for (const [name, returned, github, reason, options] of [
   ["ほかのファイルに触っている", mergedReply, { ...MERGED, files: [...PR_FILES, "scripts/x.sh"] }, /ほかのファイル/],
   ["名前の似たフォルダに触っている", mergedReply, { ...MERGED, files: [...PR_FILES, ".agents/skills/yomiyasu2/x"] }, /ほかのファイル/],
   ["ほかのフォルダから移している", mergedReply, { ...MERGED, files: [[PR_FILES[0], "scripts/x.sh"]] }, /ほかのファイル/],
+  ["記録の commit が違う", mergedReply, MERGED, /skills-lock\.json の commit が、取り込んだ版と違う/, { base: "a".repeat(40) }],
+  ["記録のほかの項目に触っている", mergedReply, MERGED, /skills-lock\.json のほかの項目/, { touched: true }],
   ["ファイルを全部は読めない", mergedReply, { pull: { ...MERGED.pull, count: 4 } }, /全部は確かめられない/],
   ["マージ済みと返したが開いている", mergedReply, {}, /開いたまま/],
   ["返事待ちと返したが閉じている", waitReply, { pull: { state: "closed" } }, /閉じている/],
@@ -1182,4 +1247,164 @@ test("軽いモデルは skill-drift-check と同じ", () => {
 test("AI に読ませる報告の決まりが実在する", () => {
   const name = SOURCE.match(/kf-g-command-do-t3-orchestrator\/references\/[a-z-]+\.md/)[0];
   assert.ok(existsSync(join(SOURCE_ROOT, ".agents/skills/#kf-global-commands", name)));
+});
+
+// ---- 足した指示書（obsidian-skills・diagram-design・skill-creator） ----
+
+// 足した 1 件だけを変えて見比べる。ほかの 4 件は最新のまま
+function setOne(name, { github = {}, seen, ...setup }) {
+  setSkills({ ours: 1 });
+  const releases = setAdded(name, setup);
+  setSkillGitHub({
+    yomiyasu: [OLD, NEW], "gh-stack": [release("0.3.0", 60)], ...LATEST, [name]: releases,
+  }, { of: name, ...github });
+  if (seen) {
+    const row = ([tag, days]) => ({ tag, commit: addedCommits[tag], seenOn: date(-days), moved: false });
+    rows.set(`skill-update/${name}/seen`, Object.entries(seen).map(row));
+  }
+}
+const plain = (version, days, options) => release(version, days, { tag: version, ...options });
+const NOTE = [plain("1.2.3", 40), plain("1.2.4", 8)];
+const FIGURE = [release("2.6.286", 40), release("2.7.0", 8)];
+const COMMITS = [release("0.0.1", 0), release("0.0.2", 0)];
+const settled = { "v0.0.1": 40, "v0.0.2": 7 };
+const with3 = (skill, extra) => plain("1.2.4", 8, { only: { [skill]: skillFiles("1.2.4", extra) } });
+const icons = (text) => ({ "references/primitive-icons.md": text });
+
+for (const [name, title, setup, started, marks = []] of [
+  ["obsidian-skills", "手元と同じ", { releases: NOTE, ours: 1 }],
+  ["obsidian-skills", "新しい版", { releases: NOTE }, "1.2.4"],
+  ["obsidian-skills", "公開から 7 日たっていない", { releases: [NOTE[0], plain("1.2.4", 6)] }],
+  ["obsidian-skills", "v の付いたタグは、この本家の版ではない", { releases: [NOTE[0], release("1.2.4", 8)] }],
+  ["obsidian-skills", "4 つのうち 1 つだけ手元が古い", { releases: NOTE, ours: 1, only: { "json-canvas": skillFiles("1.2.3") } }, "1.2.4"],
+  ["obsidian-skills", "4 つのうち 1 つだけ本家が変わった", { releases: [NOTE[0], plain("1.2.4", 8, { files: skillFiles("1.2.3"), only: { "obsidian-cli": skillFiles("1.2.4") } })] }, "1.2.4"],
+  ["obsidian-skills", "3 つ目の指示書の設定欄", { releases: [NOTE[0], with3("json-canvas", { "SKILL.md": skillText("1.2.4", { description: "別の場面" }) })] }, "1.2.4", ["settings"]],
+  ["obsidian-skills", "4 つ目の指示書のプログラム", { releases: [NOTE[0], with3("obsidian-cli", { "scripts/new.py": "import subprocess\n" })] }, "1.2.4", ["files", "code"]],
+  ["obsidian-skills", "途中のフォルダのライセンス", { releases: [NOTE[0], plain("1.2.4", 8, { root: { LICENSE: "MIT\n", "plugins/obsidian/LICENSE": "別の条件\n" } })] }, "1.2.4", ["license"]],
+  ["obsidian-skills", "記録の commit が食い違う", { releases: NOTE, bases: { "obsidian-bases": "a".repeat(40) } }, "1.2.4", ["history"]],
+  ["obsidian-skills", "記録の commit が 1 つ欠けている", { releases: NOTE, bases: { "obsidian-cli": undefined } }, "1.2.4", ["history"]],
+  ["diagram-design", "手元と同じ", { releases: FIGURE, ours: 1 }],
+  ["diagram-design", "新しい版", { releases: FIGURE }, "v2.7.0"],
+  ["diagram-design", "公開から 7 日たっていない", { releases: [FIGURE[0], release("2.7.0", 6)] }],
+  ["diagram-design", "手元がリリースより先の commit", { releases: [...FIGURE, release("2.7.1", 0, { untagged: true })], ours: 2 }],
+  ["diagram-design", "記録の commit だけが先へ進んだ", { releases: [...FIGURE, release("2.7.1", 0, { untagged: true })], recorded: "v2.7.1" }, "v2.7.0", ["history"]],
+  ["diagram-design", "フォルダの外のライセンス", { releases: [FIGURE[0], release("2.7.0", 8, { root: { LICENSE: "MIT\n", "THIRD_PARTY_LICENSES.md": "別の条件\n" } })] }, "v2.7.0", ["license"]],
+  ["diagram-design", "権利の確認が要るロゴが増えた", { releases: [FIGURE[0], release("2.7.0", 8, { files: skillFiles("2.7.0", icons("Source: x — verify license before use\n")) })] }, "v2.7.0", ["license"]],
+  ["diagram-design", "権利の確認が要るロゴが消えた", { releases: [release("2.6.286", 40, { files: skillFiles("2.6.286", icons("Source: x — verify license before use\n")) }), FIGURE[1]] }, "v2.7.0", ["license"]],
+  ["diagram-design", "ロゴのファイルのほかの行", { releases: [FIGURE[0], release("2.7.0", 8, { files: skillFiles("2.7.0", icons("Source: Tabler\n")) })] }, "v2.7.0"],
+  ["skill-creator", "手元と同じ", { releases: COMMITS, ours: 1, seen: settled }],
+  ["skill-creator", "見つけて 7 日たった commit", { releases: COMMITS, seen: settled }, "v0.0.2"],
+  ["skill-creator", "見つけて 6 日の commit", { releases: COMMITS, seen: { "v0.0.1": 40, "v0.0.2": 6 } }],
+  ["skill-creator", "通信が増えた commit", { releases: [COMMITS[0], release("0.0.2", 0, { files: skillFiles("0.0.2", { "scripts/check.py": "import urllib\n" }) })], seen: settled }, "v0.0.2", ["code"]],
+  ["skill-creator", "待つ間に次の commit が来ても数え直さない", { releases: [...COMMITS, release("0.0.3", 0)], seen: settled }, "v0.0.2"],
+]) {
+  test(`足した ${name}: ${title} → ${started ?? "始めない"}${marks.map((mark) => `・${mark}`).join("")}`, async () => {
+    setOne(name, setup);
+    const done = await checkSkills();
+    assert.ok(!done.names.includes("alert"));
+    const payload = started && { name, tag: started, commit: addedCommits[started], marks };
+    assert.deepEqual(startedRuns.map((item) => item.payload), started ? [payload] : []);
+    if (!started) assert.match(noteOf(done, name), /最新|取り込める版がない/);
+  });
+}
+
+test("足した skill-creator: commit の日付が古くても、初めて見た日から待つ", async () => {
+  setOne("skill-creator", { releases: COMMITS });
+  const done = await checkSkills();
+  assert.deepEqual(startedRuns, []);
+  assert.equal(noteOf(done, "skill-creator"), "取り込める版がない");
+  assert.deepEqual(rows.get("skill-update/skill-creator/seen").map(({ tag, seenOn }) => [tag, seenOn]), [["v0.0.2", date(0)], ["v0.0.1", date(0)]]);
+});
+
+test("足した skill-creator: 脇道の commit は数えず、フォルダを変えない commit は版にしない", async () => {
+  const outside = release("0.0.3", 0, { files: skillFiles("0.0.2"), root: { LICENSE: "MIT\n", "README.md": "x\n" } });
+  setOne("skill-creator", { releases: [COMMITS[0], release("0.0.2", 0, { side: true }), outside, release("0.0.4", 0)] });
+  await checkSkills();
+  assert.deepEqual(rows.get("skill-update/skill-creator/seen").map(({ tag, commit }) => [tag, commit]),
+    ["v0.0.4", "v0.0.2", "v0.0.1"].map((tag) => [tag, addedCommits[tag]]));
+});
+
+for (const [name, setup, hold, started] of [
+  ["skill-creator", { releases: COMMITS, seen: settled }, "v0.0.2", []],
+  ["skill-creator", { releases: COMMITS, seen: settled }, "v0.0.1", ["skill-creator v0.0.2"]],
+  ["obsidian-skills", { releases: NOTE }, "1.2.4", []],
+  ["obsidian-skills", { releases: NOTE }, "1.2.3", ["obsidian-skills 1.2.4"]],
+]) {
+  test(`足した ${name}: 止めている版 ${hold} より新しい版だけを取り込む`, async () => {
+    setOne(name, setup);
+    rows.set(`skill-update/${name}/hold`, { tag: hold });
+    await checkSkills();
+    assert.deepEqual(startedTags(), started);
+  });
+}
+
+const FILES_OF = {
+  "obsidian-skills": [".claude/skills/json-canvas/SKILL.md", "skills-lock.json"],
+  "diagram-design": [".agents/on-demand-skills/diagram-design/SKILL.md", ".agents/on-demand-skills/sources.json"],
+  "skill-creator": [".agents/on-demand-skills/skill-creator/SKILL.md", ".agents/on-demand-skills/sources.json"],
+};
+const RELEASES_OF = { "obsidian-skills": NOTE, "diagram-design": FIGURE, "skill-creator": COMMITS };
+function importOne(name, { returned = mergedReply, pull = MERGED.pull, files = FILES_OF[name], marks = [], before = () => {}, ...setup } = {}) {
+  const releases = RELEASES_OF[name];
+  setOne(name, { releases, ours: 1, github: { pull, files }, ...setup });
+  before();
+  const { tag } = releases[1];
+  return execute("skill-update-import", { name, tag, commit: addedCommits[tag], marks }, {
+    // 知らせる AI は失敗させ、画面の質問に出る理由と担当を見る
+    onAgent: (step) => (step === "import" ? returned : undefined),
+  });
+}
+
+for (const [name, project, expected, unexpected] of [
+  ["obsidian-skills", ASSISTANTS, [
+    /skills@1\.12\.2 add "obsidianmd\/obsidian-skills#[0-9a-f]{40}" -p -a claude-code --copy -s obsidian-markdown obsidian-bases json-canvas obsidian-cli -y > "\$\(mktemp\)" 2>&1/,
+    /gh pr list -R melumuccu\/my-assistants --head skill-update\/obsidian-skills/, /security\/criteria\.md/, /文章だけの指示書/, /main（配布なし）/,
+  ], /sync-external-skills|動かして失敗したとき|リリースはない|THIRD_PARTY/],
+  ["diagram-design", AI, [
+    /archive "[0-9a-f]{40}:skills\/diagram-design" \| tar -x -C \.agents\/on-demand-skills\/diagram-design/, /self_check\.py/,
+    /直す箇所・直したあとの文も返す/, /レビューを通して先にマージする。`origin\/main` が進んでいれば/, /pull --ff-only/, /sources\.json` の `diagram-design`/,
+  ], /sync-external-skills|skills@|リリースはない/],
+  ["skill-creator", AI, [
+    /本家にリリースはない/, /parse_skill_md/, /pull --ff-only/, /`ref` を `v0\.0\.2`/,
+  ], /sync-external-skills|skills@|THIRD_PARTY/],
+]) {
+  test(`足した ${name}: 置き場所に合う取り込み方を頼み、入った中身を確かめる`, async () => {
+    const { agent, value, names } = await importOne(name);
+    assert.deepEqual(value, { state: "merged", pr: 7 });
+    assert.ok(!names.includes("alert"));
+    assert.equal(agent.project, project);
+    for (const pattern of expected) assert.match(agent.brief, pattern);
+    assert.doesNotMatch(agent.brief, unexpected);
+    assert.doesNotMatch(agent.brief, /--force/, "force push を事前に聞く決まりの repo がある");
+    assert.doesNotMatch(agent.brief, /undefined|\[object/);
+  });
+}
+
+const FIGURE_FOLDER = ".agents/on-demand-skills/diagram-design";
+for (const [name, title, setup, reason, repo] of [
+  ["obsidian-skills", "4 つのうち 1 つの中身が違う", { only: { "obsidian-cli": skillFiles("1.2.3") } }, /中身が、本家と違う/, "my-assistants"],
+  ["obsidian-skills", "ほかのファイルに触っている", { files: [...FILES_OF["obsidian-skills"], ".claude/settings.json"] }, /ほかのファイル/, "my-assistants"],
+  ["obsidian-skills", "ai の置き場所に触っている", { files: [...FILES_OF["obsidian-skills"], ".agents/skills/json-canvas/x"] }, /ほかのファイル/, "my-assistants"],
+  ["obsidian-skills", "記録の 1 つが別の commit", { bases: { "json-canvas": "a".repeat(40) } }, /skills-lock\.json の commit/, "my-assistants"],
+  ["obsidian-skills", "ai の PR の番号", { pull: { ...MERGED.pull, repo: "melumuccu/ai" } }, /取り込みの PR ではない/, "my-assistants"],
+  ["diagram-design", "記録のほかの項目に触っている", { touched: true }, /sources\.json のほかの項目/, "ai"],
+  ["diagram-design", "lock に触っている", { files: [...FILES_OF["diagram-design"], "skills-lock.json"] }, /ほかのファイル/, "ai"],
+  ["skill-creator", "隣の指示書に触っている", { files: [...FILES_OF["skill-creator"], `${FIGURE_FOLDER}/SKILL.md`] }, /ほかのファイル/, "ai"],
+  ["diagram-design", "手元へ反映していない", { before: () => git(AI, "reset", "-q", "--hard", "HEAD~1") }, /~\/projects\/ai に入っていない/, "ai"],
+  ["diagram-design", "手元のフォルダに変更がある", { before: () => write(join(AI, FIGURE_FOLDER, "x.md"), "x") }, /~\/projects\/ai に入っていない/, "ai"],
+]) {
+  test(`足した ${name}: ${title}なら、${repo} の担当へ知らせる`, async () => {
+    const { card } = await importOne(name, setup);
+    git(AI, "reset", "-q", "--hard", "origin/main");
+    rmSync(join(AI, FIGURE_FOLDER, "x.md"), { force: true });
+    assert.match(card.title, reason);
+    assert.match(card.data.failures[0], new RegExp(`（${repo}）`));
+  });
+}
+
+test("足した obsidian-skills: 見比べの失敗も my-assistants の担当へ知らせ、ほかの指示書は進める", async () => {
+  setOne("obsidian-skills", { releases: NOTE, github: { broken: "obsidianmd/obsidian-skills/releases" } });
+  const done = await checkSkills();
+  assert.match(done.agent.brief, /担当の repo: `my-assistants`.*obsidian-skills: 本家のリリースの取得/);
+  assert.equal(noteOf(done), "最新");
 });
