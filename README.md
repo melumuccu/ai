@@ -139,7 +139,7 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 借りた指示書を止める・戻すとき:
 
 - 1 つだけ止める: `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"*"}'`。再開するときは、この行を消す
-- 取り込んだ版を戻す: **先に** `hold` にその版を書く（`'{"tag":"v1.2.3"}'`。もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、`scripts/sync-global-skills-for-home.sh` を実行する。先に書かないと、次の水曜にまた入る
+- 取り込んだ版を戻す: **先に** `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"v1.2.3"}'` で、その版を書く（もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、`scripts/sync-global-skills-for-home.sh` を実行する。先に書かないと、次の水曜にまた入る
 - 「中身が、本家と違う」「ほかのファイルにも触っている」と出た: PR と main を調べて直す。`hold` の行があれば、直すか消すまで、その指示書は取り込まれない
 - 「台帳（seen）の形が違う」と出た: 行を消すと待つ日数を公開日から数え直すので、中身を直す
 
@@ -151,6 +151,7 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 1. `waiting` の用事は予定タスクに作り直す。`asked` の AI のスレッドへ、次の文を送る
    > workflow は止めた。`due-task-answer` は呼ばない。返事が延期なら、その日付の予定タスクを作ってから担当へ `[完成]` を送る。済んだ・やめるなら、そのまま `[完成]` を送って終える。この連絡は返事ではないので、返事が来るまで待つ
 1. 移し終えた行を `t3 workflow store delete <キー>` で消す（残すと、次に置いたときにまた知らせる）
+1. 借りた指示書の `skill-update/` の行も消す（`t3 workflow store list skill-update/`）。止めている版（`hold`）を残したいときは、その行だけ残す
 1. Dependabot と Mem0 の確認を予定タスクに戻す。期日のある用事の決まりも、予定タスクを使う形へ戻す
 
 ## サブエージェント 設定の sync 方法

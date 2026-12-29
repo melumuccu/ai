@@ -1155,6 +1155,10 @@ const readGitHub = (slug: string, label: string, args: string[]) =>
 
 // 本家と melumuccu/ai の main を、ファイルを展開しない使い捨ての repo に並べて取ってくる
 async function withMirror<Result>(name: BorrowedName, use: (mirror: string) => Promise<Result>) {
+  const { repo, repoId } = BORROWED[name];
+  // 別人が作り直した repo の中身を取ってこないよう、最初に確かめる
+  const identity = await readGitHub("identity", "本家の repo の確認", [`repos/${repo}`, "--jq", "[.id, .full_name] | @tsv"]);
+  if (identity.trim() !== `${repoId}\t${repo}`) throw new Halt("identity", "本家の repo の名前か番号が、定義と違う");
   const mirror = await mkdtemp(join(tmpdir(), "skill-update-"));
   try {
     const options = { cwd: mirror };
@@ -1162,7 +1166,7 @@ async function withMirror<Result>(name: BorrowedName, use: (mirror: string) => P
     await readOutput("fetch", "ai の fetch", "git", ["fetch", "-q", "origin", "main"], { cwd: AI_REPO, sshAgent: true });
     const ours = ["fetch", "-q", "--no-tags", AI_REPO, "+refs/remotes/origin/main:refs/heads/ours"];
     await readOutput("fetch", "ai の main の取得", "git", ours, options);
-    const theirs = ["fetch", "-q", "--no-tags", `https://github.com/${BORROWED[name].repo}`, "+refs/tags/*:refs/tags/*"];
+    const theirs = ["fetch", "-q", "--no-tags", `https://github.com/${repo}`, "+refs/tags/*:refs/tags/*"];
     await readOutput("fetch", "本家の取得", "git", theirs, options);
     return await use(mirror);
   } finally {
@@ -1178,9 +1182,7 @@ async function resolveId(mirror: string, target: string): Promise<string | null>
 }
 
 async function readReleases(mirror: string, name: BorrowedName): Promise<Release[]> {
-  const { repo, repoId } = BORROWED[name];
-  const identity = await readGitHub("identity", "本家の repo の確認", [`repos/${repo}`, "--jq", "[.id, .full_name] | @tsv"]);
-  if (identity.trim() !== `${repoId}\t${repo}`) throw new Halt("identity", "本家の repo の名前か番号が、定義と違う");
+  const { repo } = BORROWED[name];
   const listed = await readGitHub("releases", "本家のリリースの取得", [
     `repos/${repo}/releases?per_page=50`,
     "--jq", `[.[] | select((.draft or .prerelease) | not)][:${RELEASE_COUNT}][] | [.tag_name, .published_at] | @tsv`,
@@ -1233,7 +1235,7 @@ async function verifyImport(mirror: string, name: BorrowedName, commit: string, 
   const { repo, folder } = BORROWED[name];
   // タグが付け替えられていると、commit がタグからたどれない
   if ((await resolveId(mirror, `${commit}^{commit}`)) === null) {
-    await run("git", ["fetch", "-q", "--no-tags", `https://github.com/${repo}`, commit], { cwd: mirror });
+    await runWithRetry("git", ["fetch", "-q", "--no-tags", `https://github.com/${repo}`, commit], { cwd: mirror });
   }
   const expected = await resolveId(mirror, `${commit}:${folder}`);
   if (expected === null) throw new Halt("verify", "取り込んだ版が本家に見つからず、中身を確かめられない");
@@ -1255,6 +1257,8 @@ async function verifyImport(mirror: string, name: BorrowedName, commit: string, 
 }
 
 const isDocument = (path: string) => path.endsWith(".md");
+// 語の一覧などの .txt は、プログラムも AI も読む。両方の語を調べる
+const isRead = (path: string) => /\.(?:md|txt)$/.test(path);
 
 // 版の番号の行を除いた設定欄。形が崩れていれば null
 function readSettings(text: string): string | null {
@@ -1309,7 +1313,8 @@ async function findMarks(mirror: string, name: BorrowedName, before: string, bas
     const patch = (await git([...patchOf, path])).split("\n");
     const start = patch.findIndex((line) => line.startsWith("@@"));
     const text = start === -1 ? "" : patch.slice(start).filter((line) => line.startsWith("+")).map((line) => line.slice(1)).join("\n");
-    if (isDocument(path) ? DOCUMENT_WORDS.test(text) : CODE_WORDS.test(text)) marks.add(isDocument(path) ? "document" : "code");
+    if (isRead(path) && DOCUMENT_WORDS.test(text)) marks.add("document");
+    if (!isDocument(path) && CODE_WORDS.test(text)) marks.add("code");
   }
   return MARK_NAMES.filter((mark) => marks.has(mark));
 }
@@ -1446,7 +1451,7 @@ ${marks.map((mark) => `  - 印: ${MARKS[mark]}`).join("\n")}
 
 ## 取り込む
 
-1. \`gh pr list -R ${AI_SLUG} --head ${importBranch(name)} --state open --json number,isCrossRepository\` で、開いた PR を探す。\`isCrossRepository\` が \`true\` の PR（fork から）は触らない。\`${AI_SLUG}\` 自身の PR があれば新しく作らず、\`origin/main\` から作り直した内容で同じブランチを更新し（\`--force-with-lease\`）、PR の題と本文も直して引き継ぐ
+1. \`gh pr list -R ${AI_SLUG} --head ${importBranch(name)} --state open --json number,isCrossRepository\` で、開いた PR を探す。\`isCrossRepository\` が \`true\` の PR（fork から）は触らない。\`${AI_SLUG}\` 自身の PR があれば新しく作らず、\`origin/main\` から作り直した内容で同じブランチを更新し（先に \`git fetch origin ${importBranch(name)}\`、push は \`--force-with-lease\`）、PR の題と本文も直して引き継ぐ
 1. \`origin/main\` から、ブランチ \`${importBranch(name)}\` を作る。名前は変えない（workflow がこの名前で確かめる）
 1. 次を実行する
 
@@ -1475,9 +1480,10 @@ ${marks.map((mark) => `  - 印: ${MARKS[mark]}`).join("\n")}
 - 見ること: AI への命令の上書き、情報の持ち出し、書いてある目的と合わない処理、読みにくくした処理、消す・送る・権限を広げる操作
 - \`${AI_SLUG}\` の自作の skill が前提にしている使い方が壊れないか（\`.agents/skills/#kf-global\` と \`.agents/skills/#kf-global-commands\` で \`${name}\` を検索して確かめる）
 - PR が触ったのは \`${source}/\`・\`${published}/\`・\`${LOCK_FILE}\` の \`${name}\` の項目だけか。2 つのフォルダの指紋が、本家の commit と同じか
+- 重大度は「今の版（\`origin/main\`）より悪くなるか」で決める。今の版にもある問題は「前からある問題」の見出しに分けて返し、重大・要対応の件数に入れない
 - 実装監査の AI は、使う場面で何が変わるかの要約（1〜3 行。本家の文の引用でなく、自分の言葉）も返す
 
-中身は本家のまま使うので、指摘が出ても直さない。確実な重大・要対応の指摘があれば、「取り込まない」を推奨にして \`[判断]\` を上げ、\`owner-wait\` を返す。
+レビューで何が出ても、実装監査まで必ず終える。中身は本家のまま使うので、指摘が出ても直さない。確実な重大・要対応の指摘が残ったら、「指摘が残ったとき」へ進む。
 
 ## 承認の範囲
 
@@ -1489,14 +1495,28 @@ ${marks.map((mark) => `  - 印: ${MARKS[mark]}`).join("\n")}
 
 ## \`[判断]\` を上げるとき
 
-監査の AI の要約と指摘をもとに、判断用の HTML を作る。本家の文は写さない。書くもの: 印の種類、使う場面で何が変わるか、レビューと監査の結果、選択肢（A. 取り込む／B. 取り込まない）と推奨。返事は、結果を返したあともこのスレッドで受ける。
+レビューと実装監査が終わり、確実な重大・要対応の指摘が 0 件のときだけ上げる。監査の AI の要約をもとに、判断用の HTML を作る。本家の文は写さない。書くもの: 印の種類、使う場面で何が変わるか、レビューと監査の結果、選択肢（A. 取り込む／B. 取り込まない）と推奨、\`escalation.md\` の書式の \`監査\`。返事は、結果を返したあともこのスレッドで受ける。
 
 - 取り込む: \`origin/main\` が進んでいればブランチを追いつかせ、指紋と CI を確かめ直してから「入れる」へ進む
-- 取り込まない: PR をマージせずに閉じ、\`[完成]\` を送り、スレッドを対応済みにする。同じ版は、もう聞かれない
+- 取り込まない: 下の「取り込まないとき」へ進む
+
+## 指摘が残ったとき
+
+PR を開いたまま、新しい版のプログラムを動かさずに \`[要確認]\` を上げ、\`owner-wait\` を返す。そのまま取り込む案は出さない。書くもの:
+
+- \`止まった理由\`: 指摘の件数と、何が起きうるか（自分の言葉で書き、本家の文は写さない）
+- \`進めるのに要るもの\`: 「この版は取り込まない」（推奨）か、「指摘が誤りと思うので、確かめ直す」の返事
+- \`監査\`: レビューと実装監査の回数、監査者、未解消の件数
+
+「確かめ直す」なら、別の監査者に、その指摘が誤りかを判定させる（監査の決まりの回数に数える）。誤りと確かめられたときだけ、印がなければ「入れる」、印があれば \`[判断]\` へ進む。
+
+## 取り込まないとき
+
+PR をマージせずに閉じ、\`[完成]\` を送り（\`結論\` に「マージせずに閉じた。\`main\` も配布も変わらない」、\`監査\` にレビューと実装監査の結果を書く）、スレッドを対応済みにする。同じ版は、もう聞かれない。
 
 ## 入れる
 
-1. 新しい版を一度動かす: ${trial}。だめならマージせず、\`[判断]\` を上げて \`owner-wait\` を返す
+1. 新しい版を一度動かす: ${trial}。だめならマージせず、「指摘が残ったとき」と同じ形で上げる
 1. 動かしたあとに \`git status\` で何も変わっていないことを確かめ、squash でマージする
 1. \`AGENTS.md\` の「本番反映」どおりに配り、\`OK:\` を確かめる
 1. \`[本番反映]\` を 1 通送る。書くもの: \`変わったこと\`（新旧の版と、監査の AI の要約）、\`PR\`（完全な URL と merge commit の SHA）、\`反映先\`、\`監査\`（\`escalation.md\` の書式と、監査した commit の SHA）、\`CI\`
@@ -1506,7 +1526,7 @@ ${marks.map((mark) => `  - 印: ${MARKS[mark]}`).join("\n")}
 CI・レビュー・監査を待つターンでは、結果を返さずにターンを終えてよい（終わったら起こされる）。\`pr\` は PR の番号。
 
 - \`merged\`: マージ・配布・報告まで済んだ
-- \`owner-wait\`: PR を開いたまま \`[判断]\` を送って返事待ち。送ったら、返事を待たずにすぐ返す`;
+- \`owner-wait\`: PR を開いたまま \`[判断]\` か \`[要確認]\` を送って返事待ち。送ったら、返事を待たずにすぐ返す`;
 };
 
 // AI の返事をそのまま信じず、PR の今の状態から決める
