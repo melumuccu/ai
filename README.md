@@ -101,7 +101,7 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `dependency-check` | 毎日 8:00 | `my-assistants` と `coding-ai` の Dependabot の通知と PR を番号だけ調べ、見るものがあれば `dependency-fix` を始める |
 | `dependency-fix` | 上から | 作業用モデルの AI が、確認・修正・マージ・報告まで進める |
 | `mem0-upstream-check` | 毎週月曜 9:00 | Mem0 の公式更新を調べ、候補があるときだけ作業用モデルの AI が影響を調べて `[判断]` を上げる |
-| `skill-update-check` | 毎週水曜 10:00 | 借りた指示書（`gh-stack`・`yomiyasu`）を本家と見比べ、取り込める版があれば `skill-update-import` を始める |
+| `skill-update-check` | 毎週水曜 10:00 | 借りた指示書（下の表）を本家と見比べ、取り込める版があれば `skill-update-import` を始める |
 | `skill-update-import` | 上から | 作業用モデルの AI が、本家のまま写した PR をレビュー・監査・マージ・配布・報告まで進める。最後にコードが、入った中身が本家と同じかを確かめる |
 
 - 期日のある用事の登録と、AI の報告の決まりは、`kf-g-command-do-t3-orchestrator` の `references/unattended-report.md` にある
@@ -109,8 +109,18 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 - AI は全権限（`full-access`）で動く。してよいことは指示文で絞るだけで、技術的な制限ではない
 - 軽いモデルは `LIGHT_MODELS` に書く（`skill-drift-check.ts` とそろえる）。作業用モデルは、`coding-ai` のダッシュボードの設定の `worker` から使えるものを上から選ぶ
 - 失敗は、軽いモデルの AI が担当へ知らせる。送れなければ Workflows 画面に質問を出す。同じ失敗は 7 日に 1 回だけ知らせる
-- 借りた指示書は手で写さない。公開か、初めて見た日から 7 日以上たった版だけを取り込む。`gh-stack` は、この Mac の `gh stack` コマンドの版までしか上げない（コマンドは更新しない）
+- 借りた指示書は手で写さない。公開か、初めて見た日から 7 日以上たった版だけを取り込む。本家のリリースのタグを版とみなし、リリースのない `skill-creator` だけは、フォルダを変えた commit を版とみなす（名前は `v0.0.<本流の最初から何番目か>`。初回も見つけた日から待つ）。`gh-stack` は、この Mac の `gh stack` コマンドの版までしか上げない（コマンドは更新しない）
 - 取り込みは、レビューと監査に通れば聞かずに進む。新しいプログラムや通信が増えたなど、更新の性質が変わった目印（`routines.ts` の `MARKS`）が 1 つでもあれば、新しい版を動かす前に `[判断]` で聞く
+
+見ている借りた指示書（定義は `routines.ts` の `BORROWED` と `PLACES`）:
+
+| 名前 | 本家 | 置き場所 | 版の記録 | 入れたあと |
+| --- | --- | --- | --- | --- |
+| `gh-stack` | `github/gh-stack` | `.agents/skills/`・`.agents-external-skills/` | `skills-lock.json` | `scripts/sync-global-skills-for-home.sh` で配る |
+| `yomiyasu` | `nanaism/yomiyasu` | 同上 | 同上 | 同上 |
+| `obsidian-skills`（4 つで 1 件） | `obsidianmd/obsidian-skills` | `my-assistants` の `.claude/skills/` | `my-assistants` の `skills-lock.json` | なし。知らせは `my-assistants` の担当へ |
+| `diagram-design` | `cathrynlavery/diagram-design` | `.agents/on-demand-skills/` | `.agents/on-demand-skills/sources.json` | `~/projects/ai` を `pull --ff-only` |
+| `skill-creator` | `anthropics/skills` | 同上 | 同上 | 同上 |
 
 台帳は T3 の `store` にある。
 
@@ -139,8 +149,9 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 借りた指示書を止める・戻すとき:
 
 - 1 つだけ止める: `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"*"}'`。再開するときは、この行を消す
-- 取り込んだ版を戻す: **先に** `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"v1.2.3"}'` で、その版を書く（もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、`scripts/sync-global-skills-for-home.sh` を実行する。先に書かないと、次の水曜にまた入る
+- 取り込んだ版を戻す: **先に** `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"v1.2.3"}'` で、その版を書く（`obsidian-skills` は `1.2.3` の形。もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、上の表の「入れたあと」をする。先に書かないと、次の水曜にまた入る
 - 「中身が、本家と違う」「ほかのファイルにも触っている」と出た: PR と main を調べて直す。`hold` の行があれば、直すか消すまで、その指示書は取り込まれない
+- 「この Mac の ~/projects/ai に入っていない」と出た: `~/projects/ai` を `main` に戻し、変更を片付けてから `pull --ff-only` する。`hold` の行がなければ、次の週には知らせない
 - 「台帳（seen）の形が違う」と出た: 行を消すと待つ日数を公開日から数え直すので、中身を直す
 
 止めるとき:
