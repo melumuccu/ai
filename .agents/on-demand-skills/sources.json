@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "skills": {
+    "diagram-design": {
+      "source": "cathrynlavery/diagram-design",
+      "path": "skills/diagram-design",
+      "ref": "v2.6.286",
+      "commit": "987b52658a9dd4f1677a9fdd44c26c41d259bda4"
+    },
+    "skill-creator": {
+      "source": "anthropics/skills",
+      "path": "skills/skill-creator",
+      "ref": "v0.0.30",
+      "commit": "b9e19e6f44773509fbdd7001d77ff41a49a486c1"
+    }
+  }
+}

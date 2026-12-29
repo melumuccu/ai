@@ -21,6 +21,9 @@
 
 ## 外部から取り込んだスキル
 
-中身は変えない。差は参照する側（自作 skill）で補う。
+借り元と、いま写している commit は [sources.json](sources.json) にある。中身は変えない。差は参照する側（自作 skill）で補う。
 
-- `diagram-design`: https://github.com/cathrynlavery/diagram-design の commit `987b52658a9dd4f1677a9fdd44c26c41d259bda4`（MIT。著作権表示は repo 直下の `THIRD_PARTY_NOTICES.md`）。更新を取り込む PR では `SKILL.md`・`references/`・`scripts/`・`assets/` の inline script の差分を確認する
+- `diagram-design`（MIT。著作権表示は repo 直下の `THIRD_PARTY_NOTICES.md`）
+- `skill-creator`（ライセンスはフォルダの中の `LICENSE.txt`）
+
+更新は T3 workflow `skill-update-check` が毎週見つけ、`skill-update-import` が取り込む。手で写さない（repo 直下の `README.md` の「定期の用事を T3 workflow で動かす」）。`sources.json` の `ref` は版の名前。リリースのない `skill-creator` は、フォルダを変えた commit が本家の本流の最初から何番目かを `v0.0.<番号>` で表す。
