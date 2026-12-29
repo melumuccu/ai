@@ -101,12 +101,16 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `dependency-check` | 毎日 8:00 | `my-assistants` と `coding-ai` の Dependabot の通知と PR を番号だけ調べ、見るものがあれば `dependency-fix` を始める |
 | `dependency-fix` | 上から | 作業用モデルの AI が、確認・修正・マージ・報告まで進める |
 | `mem0-upstream-check` | 毎週月曜 9:00 | Mem0 の公式更新を調べ、候補があるときだけ作業用モデルの AI が影響を調べて `[判断]` を上げる |
+| `skill-update-check` | 毎週水曜 10:00 | 借りた指示書（`gh-stack`・`yomiyasu`）を本家と見比べ、取り込める版があれば `skill-update-import` を始める |
+| `skill-update-import` | 上から | 作業用モデルの AI が、本家のまま写した PR をレビュー・監査・マージ・配布・報告まで進める。最後にコードが、入った中身が本家と同じかを確かめる |
 
 - 期日のある用事の登録と、AI の報告の決まりは、`kf-g-command-do-t3-orchestrator` の `references/unattended-report.md` にある
 - 期日の用事に返事がなくても催促しない。知らせて 14 日たったものは、`due-task-check` の結果の `unanswered` に出る
 - AI は全権限（`full-access`）で動く。してよいことは指示文で絞るだけで、技術的な制限ではない
 - 軽いモデルは `LIGHT_MODELS` に書く（`skill-drift-check.ts` とそろえる）。作業用モデルは、`coding-ai` のダッシュボードの設定の `worker` から使えるものを上から選ぶ
 - 失敗は、軽いモデルの AI が担当へ知らせる。送れなければ Workflows 画面に質問を出す。同じ失敗は 7 日に 1 回だけ知らせる
+- 借りた指示書は手で写さない。公開か、初めて見た日から 7 日以上たった版だけを取り込む。`gh-stack` は、この Mac の `gh stack` コマンドの版までしか上げない（コマンドは更新しない）
+- 取り込みは、レビューと監査に通れば聞かずに進む。新しいプログラムや通信が増えたなど、更新の性質が変わった目印（`routines.ts` の `MARKS`）が 1 つでもあれば、新しい版を動かす前に `[判断]` で聞く
 
 台帳は T3 の `store` にある。
 
@@ -115,6 +119,8 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `due-task/` | 期日のある用事 |
 | `dependency/` | 後回しにした通知・PR と、次に見る日 |
 | `mem0-upstream/reported` | 報告済みの Mem0 の候補の commit |
+| `skill-update/<名前>/seen` | 借りた指示書の、見た版・commit・初めて見た日 |
+| `skill-update/<名前>/hold` | 止めている版。その版以下は取り込まない |
 | `routine-alert/`・`routine-failure/` | 失敗を最後に知らせた日と、続けて失敗した回数 |
 
 置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ）:
@@ -124,11 +130,18 @@ git -C ~/projects/ai pull --ff-only
 cp ~/projects/ai/scripts/t3-workflows/routines.ts ~/.t3/workflows/
 ```
 
-手動で動かす（`--key` は毎回変える。`due-task-check`・`mem0-upstream-check` も同じ）:
+手動で動かす（`--key` は毎回変える。`due-task-check`・`mem0-upstream-check`・`skill-update-check` も同じ）:
 
 ```sh
 t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}" --key "manual-$(date +%Y%m%d-%H%M%S)"
 ```
+
+借りた指示書を止める・戻すとき:
+
+- 1 つだけ止める: `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"*"}'`。再開するときは、この行を消す
+- 取り込んだ版を戻す: **先に** `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"v1.2.3"}'` で、その版を書く（もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、`scripts/sync-global-skills-for-home.sh` を実行する。先に書かないと、次の水曜にまた入る
+- 「中身が、本家と違う」「ほかのファイルにも触っている」と出た: PR と main を調べて直す。`hold` の行があれば、直すか消すまで、その指示書は取り込まれない
+- 「台帳（seen）の形が違う」と出た: 行を消すと待つ日数を公開日から数え直すので、中身を直す
 
 止めるとき:
 
@@ -138,6 +151,7 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 1. `waiting` の用事は予定タスクに作り直す。`asked` の AI のスレッドへ、次の文を送る
    > workflow は止めた。`due-task-answer` は呼ばない。返事が延期なら、その日付の予定タスクを作ってから担当へ `[完成]` を送る。済んだ・やめるなら、そのまま `[完成]` を送って終える。この連絡は返事ではないので、返事が来るまで待つ
 1. 移し終えた行を `t3 workflow store delete <キー>` で消す（残すと、次に置いたときにまた知らせる）
+1. 借りた指示書の `skill-update/` の行も消す（`t3 workflow store list skill-update/`）。止めている版（`hold`）を残したいときは、その行だけ残す
 1. Dependabot と Mem0 の確認を予定タスクに戻す。期日のある用事の決まりも、予定タスクを使う形へ戻す
 
 ## サブエージェント 設定の sync 方法
