@@ -166,6 +166,11 @@ if (args[0] === "thread" && args[1] === "configure") {
     options,
   };
   if (fault?.overrideConfig) entry.config = { ...entry.config, ...fault.overrideConfig };
+  const { instanceId: providerInstanceId, model } = entry.config;
+  Object.assign(entry.show, { providerInstanceId, model });
+  for (const items of Object.values(state.projects)) {
+    for (const item of items) if (item.threadId === id) Object.assign(item, { providerInstanceId, model });
+  }
   save();
   applyFault(fault);
   process.stdout.write(JSON.stringify(entry.config));
@@ -285,7 +290,7 @@ function assertNoLeaks(target) {
 }
 
 async function execute(name = "quota-resume", payload = { scheduledAt: new Date().toISOString() }, handlers = {}) {
-  const { answer = () => undefined, breakStep, crash = false, runId = "run-main-1" } = handlers;
+  const { answer = () => undefined, breakStep, crash = false, runId = "run-main-1", beforeStep } = handlers;
   const { options, body } = definitions[name];
   assert.ok(options.payload.check(payload));
   const calls = [];
@@ -293,6 +298,7 @@ async function execute(name = "quota-resume", payload = { scheduledAt: new Date(
     calls.push(called);
     if (called.kind === "step") {
       if (called.name === breakStep) return { outcome: "failed", reason: "SECRET_CLI_OUTPUT" };
+      beforeStep?.(called.name);
       const value = await called.effect.run();
       if (crash) assert.deepEqual(await called.effect.run(), value, `${called.name} が 2 回目に違う結果`);
       assert.ok(called.options.returns.check(value), `${called.name}: ${JSON.stringify(value)}`);
@@ -479,7 +485,7 @@ test("record モードは検知・モデル選び・上限判定だけ行い、�
       { threadId: "t-limited", from: "antigravity/claude-opus-5-5", to: "", outcome: "limit" },
     ],
   });
-  assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+  assert.equal(t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"), false);
   assert.equal(rows.has("quota-resume/thread/t-ok"), false);
   assert.equal(rows.get("quota-resume/thread/t-expired").switches[0].at, oldSwitchAt);
   assert.deepEqual(startedRuns, [], "record モードでは 24 時間上限のカードを出さない");
@@ -588,7 +594,7 @@ for (const [label, options] of [
   test(`4.3 除外: ${label}のスレッドは触らない`, async () => {
     addThread("t-excluded", options);
     assert.ok((await execute()).skipped);
-    assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+    assert.equal(t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"), false);
   });
 }
 
@@ -741,7 +747,7 @@ for (const [label, breakModels, restoreRepo] of [
       addThread("t1");
       const res = await execute();
       assert.deepEqual(res.value.actions, [{ threadId: "t1", from: "antigravity/claude-opus-5-5", to: "", outcome: "no-model" }]);
-      assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+      assert.equal(t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"), false);
       assert.deepEqual(startedRuns, []);
     } finally {
       if (restoreRepo) setupAiRepo(DEFAULT_PY_SCRIPT);
@@ -761,7 +767,7 @@ for (const [label, mutateShow] of [
     addFault("show:t-changed", { once: true, mutateShow });
     const res = await execute();
     assert.deepEqual(res.value.actions, [{ threadId: "t-changed", from: "antigravity/claude-opus-5-5", to: "", outcome: "changed" }]);
-    assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+    assert.equal(t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"), false);
   });
 }
 
@@ -829,7 +835,7 @@ test("4.5 send が失敗し latestRunId も変わっていなければ設定を�
 
   rmSync(T3_CALLS, { force: true });
   assert.ok((await execute("quota-resume", undefined, { runId: "run-attempt-4" })).skipped);
-  assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+  assert.equal(t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"), false);
 });
 
 test("4.5 send 失敗後に設定の戻しにも失敗したら記録を取り消したうえで restore-failed カードを出す", async () => {
@@ -909,7 +915,7 @@ test("4.7 1 回の実行で configure まで進むのは 3 本までとし、上
   assert.deepEqual(first.value.actions.map((a) => [a.threadId, a.outcome]), [
     ["t-lim", "limit"], ["t-1", "sent"], ["t-2", "sent"], ["t-3", "sent"],
   ]);
-  assert.deepEqual(first.names, ["mode", "detect", "models", "switch-0", "switch-1", "switch-2", "switch-3", "alerts"]);
+  assert.deepEqual(first.names, ["mode", "detect", "models", "config-0", "switch-0", "config-1", "switch-1", "config-2", "switch-2", "config-3", "switch-3", "alerts"]);
   assert.equal(getT3State().threads["t-4"].config.instanceId, "antigravity");
 
   const second = await execute("quota-resume", undefined, { runId: "run-main-2" });
@@ -955,6 +961,43 @@ test("どの step が記録直前に落ちて 2 回走っても結果が壊れ�
   const res = await execute("quota-resume", undefined, { crash: true });
   assert.equal(res.value.actions[0].outcome, "sent");
   assert.equal(t3Calls().filter((c) => c.args[1] === "send").length, 1);
+});
+
+// 切り替えの途中で T3 が落ち、step が最初からやり直された状態を作る
+const switchAway = (id) => () => {
+  const state = getT3State();
+  const entry = state.threads[id];
+  const next = { providerInstanceId: "claudeAgent", model: "claude-sonnet-5-6" };
+  entry.config = { instanceId: next.providerInstanceId, model: next.model, options: [{ id: "effort", value: "high" }] };
+  Object.assign(entry.show, next);
+  setT3State(state);
+};
+const atSwitch = (change) => (name) => name === "switch-0" && change();
+
+test("切り替えたあと送る前にやり直されたら、送らずに元の設定へ戻す", async () => {
+  addThread("t-half");
+  const res = await execute("quota-resume", undefined, { beforeStep: atSwitch(switchAway("t-half")) });
+  assert.equal(res.value.actions[0].outcome, "configure-failed");
+  assert.equal(getT3State().threads["t-half"].config.instanceId, "antigravity");
+  assert.equal(getT3State().threads["t-half"].config.model, "claude-opus-5-5");
+  assert.ok(!t3Calls().some((c) => c.args[1] === "send"));
+  assert.ok(!rows.has("quota-resume/thread/t-half"));
+});
+
+test("やり直しで元の設定へ戻せなければカードを出す", async () => {
+  addThread("t-half");
+  addFault("configWrite:t-half", { code: 1 });
+  await execute("quota-resume", undefined, { beforeStep: atSwitch(switchAway("t-half")) });
+  assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "restore-failed", threadId: "t-half" }]);
+});
+
+test("実行の途中で mode を off にしたら、残りは切り替えない", async () => {
+  addThread("t-stop");
+  const res = await execute("quota-resume", undefined, {
+    beforeStep: atSwitch(() => rows.set("quota-resume/mode", "off")),
+  });
+  assert.equal(res.value.actions[0].outcome, "changed");
+  assert.ok(!t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"));
 });
 
 for (const breakStep of ["detect", "models", "switch-0", "alerts"]) {

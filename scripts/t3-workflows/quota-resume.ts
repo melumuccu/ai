@@ -132,13 +132,11 @@ function run(file: string, args: string[], options: RunOptions): Promise<Command
   });
 }
 
-const INVALID_JSON = Symbol("invalid-json");
-
 function parseJson(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    return INVALID_JSON;
+    return null;
   }
 }
 
@@ -670,7 +668,13 @@ const countRecentSwitches = (switches: SwitchEntry[], nowMs: number) =>
 const pickTargetModel = (models: Model[], fromInstance: string, fromModel: string): Model | null =>
   models.find((item) => !(item.instanceId === fromInstance && item.model === fromModel)) ?? null;
 
-const switchCandidate = (mode: "on" | "record", candidate: Candidate, availableModels: Model[]) =>
+// saved は切り替え前の設定。別の step で先に控え、この step がやり直されても失わないようにする
+const switchCandidate = (
+  mode: "on" | "record",
+  candidate: Candidate,
+  availableModels: Model[],
+  saved: Model | null,
+) =>
   Effect.gen(function* () {
     const { threadId, runId, fromInstance, fromModel } = candidate;
     const from = `${fromInstance}/${fromModel}`;
@@ -698,24 +702,44 @@ const switchCandidate = (mode: "on" | "record", candidate: Candidate, availableM
     const recordEntry = store.entry(`${THREAD_PREFIX}${threadId}`, Schema.Unknown);
     const currentOpt = yield* recordEntry.get;
     let activeRecord = candidate.record;
-    let priorAttemptSwitch: SwitchEntry | undefined;
     if (!Option.isNone(currentOpt)) {
       const parsed = parseThreadRecord(currentOpt.value);
       if (parsed === null) return finish("", "changed", false);
       activeRecord = cleanThreadRecord(parsed, nowMs).cleaned;
-      if (!candidate.record.switches.some((entry) => entry.runId === runId)) {
-        priorAttemptSwitch = activeRecord.switches.find((entry) => entry.runId === runId);
-      }
     }
 
     // 同じ step が途中で落ちてやり直されたとき、送信済みか不明なら二重送信しない
-    if (priorAttemptSwitch !== undefined) {
+    const priorAttempt = activeRecord.switches.find((entry) => entry.runId === runId);
+    if (priorAttempt !== undefined) {
       const recheck = yield* Effect.promise(() => readThreadDetail(threadId));
       const sent = recheck !== null && recheck.latestRunId !== runId;
-      return finish(priorAttemptSwitch.to, sent ? "sent" : "unconfirmed", true, sent ? [] : ["unconfirmed"]);
+      return finish(priorAttempt.to, sent ? "sent" : "unconfirmed", true, sent ? [] : ["unconfirmed"]);
     }
 
+    const target = pickTargetModel(availableModels, fromInstance, fromModel);
     const preDetail = yield* Effect.promise(() => readThreadDetail(threadId));
+
+    // 切り替えたあと送る前にやり直された場合は、送らずに控えへ戻して次の回に任せる。
+    // 戻さないと、本体の自動再開も働かないまま残る
+    if (
+      target !== null &&
+      saved?.instanceId === fromInstance &&
+      saved.model === fromModel &&
+      preDetail?.latestRunId === runId &&
+      preDetail.providerInstanceId === target.instanceId &&
+      preDetail.model === target.model
+    ) {
+      const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
+      const to = `${target.instanceId}/${target.model}`;
+      return restored
+        ? finish(to, "configure-failed", true)
+        : finish(to, "restore-failed", true, ["restore-failed"]);
+    }
+
+    // 実行の途中で止める操作をされたら、残りは切り替えない
+    const modeNow = yield* store.entry(MODE_KEY, Schema.Unknown).get;
+    if (Option.isNone(modeNow) || modeNow.value !== "on") return finish("", "changed", false);
+
     if (
       preDetail === null ||
       !isEligibleShowThread(preDetail, nowMs) ||
@@ -726,30 +750,18 @@ const switchCandidate = (mode: "on" | "record", candidate: Candidate, availableM
       return finish("", "changed", false);
     }
 
-    if (activeRecord.switches.some((entry) => entry.runId === runId)) return finish("", "changed", false);
-    if (
-      activeRecord.sendFailure !== null &&
-      activeRecord.sendFailure.runId === runId &&
-      activeRecord.sendFailure.count >= MAX_SEND_FAILURES
-    ) {
-      return finish("", "changed", false);
-    }
-
     if (countRecentSwitches(activeRecord.switches, nowMs) >= MAX_SWITCHES_PER_24H) {
       return finish("", "limit", false, ["limit"]);
     }
 
-    const target = pickTargetModel(availableModels, fromInstance, fromModel);
     if (target === null) return finish("", "no-model", false);
     const to = `${target.instanceId}/${target.model}`;
-
-    const savedConfig = yield* Effect.promise(() => readThreadConfig(threadId));
-    if (savedConfig === null) return finish(to, "configure-failed", true);
+    if (saved === null) return finish(to, "configure-failed", true);
 
     const configured = yield* Effect.promise(() => writeThreadConfig(threadId, target));
     const readBack = yield* Effect.promise(() => readThreadConfig(threadId));
     if (!configured || !verifyTargetConfig(readBack, target)) {
-      const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, savedConfig));
+      const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
       return restored
         ? finish(to, "configure-failed", true)
         : finish(to, "restore-failed", true, ["restore-failed"]);
@@ -779,7 +791,7 @@ const switchCandidate = (mode: "on" | "record", candidate: Candidate, availableM
     yield* recordEntry.set({ switches: baseSwitches, sendFailure });
 
     const alerts: AlertReason[] = sendFailure.count >= MAX_SEND_FAILURES ? ["send-failed"] : [];
-    const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, savedConfig));
+    const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
     if (!restored) {
       alerts.push("restore-failed");
       return finish(to, "restore-failed", true, alerts);
@@ -887,10 +899,19 @@ workflow(
     let configuredCount = 0;
     for (const [index, candidate] of candidates.entries()) {
       if (configuredCount >= MAX_SWITCHES_PER_RUN) break;
+      let saved: Model | null = null;
+      if (mode === "on" && pickTargetModel(availableModels, candidate.fromInstance, candidate.fromModel) !== null) {
+        const savedStep = yield* step.try(
+          `config-${index}`,
+          { returns: Schema.NullOr(ModelSchema) },
+          Effect.promise(() => readThreadConfig(candidate.threadId)),
+        );
+        if (savedStep.outcome === "done") saved = savedStep.value;
+      }
       const switched = yield* step.try(
         `switch-${index}`,
         { returns: SwitchStepSchema },
-        switchCandidate(mode, candidate, availableModels),
+        switchCandidate(mode, candidate, availableModels, saved),
       );
       if (switched.outcome === "failed") continue;
       const { threadId, from, to, outcome, configured, alerts } = switched.value;
