@@ -1456,8 +1456,15 @@ async function findMarks(mirror: string, name: BorrowedName, ours: string[], bas
 
   if (base === null || !(await isAncestor(mirror, base, target.commit))) marks.add("history");
   if (base !== null) {
-    const licenses = async (commit: string) =>
-      (await git(["ls-tree", "-z", commit])).split("\0").filter((entry) => LICENSE_FILE.test(entry.split("\t")[1] ?? "")).join("\0");
+    // 指示書のフォルダの外は、直下から途中のフォルダまでを見る（plugins/obsidian/LICENSE など）
+    const above = partsOf(name).flatMap(({ folder }) =>
+      folder.split("/").slice(0, -1).map((_part, index, parents) => `${parents.slice(0, index + 1).join("/")}/`),
+    );
+    const licenses = async (commit: string) => {
+      const listed = await Promise.all([git(["ls-tree", "-z", commit]), git(["ls-tree", "-z", commit, ...new Set(above)])]);
+      const entries = listed.flatMap((output) => output.split("\0"));
+      return entries.filter((entry) => LICENSE_FILE.test(entry.split("\t")[1]?.split("/").at(-1) ?? "")).join("\0");
+    };
     if ((await licenses(base)) !== (await licenses(target.commit))) marks.add("license");
   }
 
@@ -1719,7 +1726,7 @@ ${marks.map((mark) => `  - 印: ${MARKS[mark]}`).join("\n")}
 1. \`git fetch origin main\` のあと、作業の起点を決める。\`git ls-remote --heads origin ${branch}\` に何も出なければ、\`origin/main\` から始める。出たら前の取り込みの続きなので、次の commit から始める（中身は \`origin/main\` と同じで、force push が要らない）
 
    \`\`\`sh
-   git fetch origin ${branch}:refs/remotes/origin/${branch}
+   git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
    git switch --detach "$(git commit-tree 'origin/main^{tree}' -p origin/${branch} -p origin/main -m 'chore: origin/main の中身から作り直す')"
    \`\`\`
 
@@ -1771,7 +1778,7 @@ ${
     rights === undefined
       ? ""
       : `
-- ライセンスの印があるとき: 実装監査の AI の返事をもとに、権利の表示（\`THIRD_PARTY_NOTICES.md\`）の直しが要るかも書く。直しはこの PR に入れない`
+- 実装監査の AI が、権利の表示（\`THIRD_PARTY_NOTICES.md\`）の直しが要ると返したら、そのことも書く。直しはこの PR に入れない`
   }
 
 返事は、結果を返したあともこのスレッドで受ける。
@@ -1779,7 +1786,7 @@ ${
 - 取り込む: ${
     rights === undefined
       ? ""
-      : `\`THIRD_PARTY_NOTICES.md\` の直しが要るなら、実装監査の AI が返した文で直す PR を別に作り、先にマージする。`
+      : `\`THIRD_PARTY_NOTICES.md\` の直しが要るなら、実装監査の AI が返した文で直す PR を別に作り、レビューを通して先にマージする。`
   }\`origin/main\` が進んでいれば merge して追いつかせ（force push はしない）、指紋と CI を確かめ直してから「入れる」へ進む
 - 取り込まない: 下の「取り込まないとき」へ進む
 

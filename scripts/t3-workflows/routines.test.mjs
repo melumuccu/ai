@@ -1280,6 +1280,7 @@ for (const [name, title, setup, started, marks = []] of [
   ["obsidian-skills", "4 つのうち 1 つだけ本家が変わった", { releases: [NOTE[0], plain("1.2.4", 8, { files: skillFiles("1.2.3"), only: { "obsidian-cli": skillFiles("1.2.4") } })] }, "1.2.4"],
   ["obsidian-skills", "3 つ目の指示書の設定欄", { releases: [NOTE[0], with3("json-canvas", { "SKILL.md": skillText("1.2.4", { description: "別の場面" }) })] }, "1.2.4", ["settings"]],
   ["obsidian-skills", "4 つ目の指示書のプログラム", { releases: [NOTE[0], with3("obsidian-cli", { "scripts/new.py": "import subprocess\n" })] }, "1.2.4", ["files", "code"]],
+  ["obsidian-skills", "途中のフォルダのライセンス", { releases: [NOTE[0], plain("1.2.4", 8, { root: { LICENSE: "MIT\n", "plugins/obsidian/LICENSE": "別の条件\n" } })] }, "1.2.4", ["license"]],
   ["obsidian-skills", "記録の commit が食い違う", { releases: NOTE, bases: { "obsidian-bases": "a".repeat(40) } }, "1.2.4", ["history"]],
   ["obsidian-skills", "記録の commit が 1 つ欠けている", { releases: NOTE, bases: { "obsidian-cli": undefined } }, "1.2.4", ["history"]],
   ["diagram-design", "手元と同じ", { releases: FIGURE, ours: 1 }],
@@ -1361,7 +1362,7 @@ for (const [name, project, expected, unexpected] of [
   ], /sync-external-skills|動かして失敗したとき|リリースはない|THIRD_PARTY/],
   ["diagram-design", AI, [
     /archive "[0-9a-f]{40}:skills\/diagram-design" \| tar -x -C \.agents\/on-demand-skills\/diagram-design/, /self_check\.py/,
-    /直す箇所・直したあとの文も返す/, /先にマージする。`origin\/main` が進んでいれば/, /pull --ff-only/, /sources\.json` の `diagram-design`/,
+    /直す箇所・直したあとの文も返す/, /レビューを通して先にマージする。`origin\/main` が進んでいれば/, /pull --ff-only/, /sources\.json` の `diagram-design`/,
   ], /sync-external-skills|skills@|リリースはない/],
   ["skill-creator", AI, [
     /本家にリリースはない/, /parse_skill_md/, /pull --ff-only/, /`ref` を `v0\.0\.2`/,
