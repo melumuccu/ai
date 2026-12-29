@@ -11,10 +11,11 @@
     },
     "yomiyasu": {
       "source": "nanaism/yomiyasu",
-      "commit": "3979c750b5e1fe9892bd47bb354f0fb51d534ff2",
+      "commit": "d0cb703cbca12320bbd800bd7a3ec3fd35a03288",
       "sourceType": "github",
       "skillPath": "skills/yomiyasu/SKILL.md",
-      "computedHash": "cbce4c2feb9fe12deea34ed6b9c65c04fc218bff71f4e35b1b6a62a2e80aca1e"
+      "computedHash": "8338b4d0aba21388872aeac0a32a01652b8910fafb9c52d78579a076e160221e",
+      "ref": "d0cb703cbca12320bbd800bd7a3ec3fd35a03288"
     }
   }
 }
