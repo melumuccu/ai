@@ -3,6 +3,7 @@
   "skills": {
     "gh-stack": {
       "source": "github/gh-stack",
+      "commit": "cf65746bd737920a5932a8511fae044fba599614",
       "sourceType": "github",
       "skillPath": "skills/gh-stack/SKILL.md",
       "computedHash": "d0fb86324ac8afa0700d2bf5ac21b788361a7d4e88d76313ecfcb74fc47ac3c5"
