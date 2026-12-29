@@ -803,7 +803,7 @@ test("4.5 設定の戻し（コマンドまたは読み返し）にも失敗し�
 
   const res = await execute();
   assert.equal(res.value.actions[0].outcome, "restore-failed");
-  assert.equal(rows.has("quota-resume/thread/t-restore-fail"), false);
+  assert.equal(rows.get("quota-resume/thread/t-restore-fail").sendFailure.count, 3);
   assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "restore-failed", threadId: "t-restore-fail" }]);
 });
 
@@ -845,7 +845,7 @@ test("4.5 send 失敗後に設定の戻しにも失敗したら記録を取り�
   const res = await execute();
   assert.equal(res.value.actions[0].outcome, "restore-failed");
   assert.deepEqual(rows.get("quota-resume/thread/t-send-restore-fail").switches, []);
-  assert.equal(rows.get("quota-resume/thread/t-send-restore-fail").sendFailure.count, 1);
+  assert.equal(rows.get("quota-resume/thread/t-send-restore-fail").sendFailure.count, 3);
   assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "restore-failed", threadId: "t-send-restore-fail" }]);
 });
 
@@ -990,6 +990,39 @@ test("やり直しで元の設定へ戻せなければカードを出す", async
   await execute("quota-resume", undefined, { beforeStep: atSwitch(switchAway("t-half")) });
   assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "restore-failed", threadId: "t-half" }]);
 });
+
+test("戻せなかったスレッドは、次の回に別のモデルへ重ねて切り替えない", async () => {
+  addThread("t-half");
+  addFault("configWrite:t-half", { code: 1 });
+  await execute("quota-resume", undefined, { beforeStep: atSwitch(switchAway("t-half")) });
+  for (const item of Object.values(getT3State().projects).flat()) item.updatedAt = isoOffset(-20 * MINUTE_MS);
+  rmSync(T3_CALLS, { force: true });
+  const again = await execute("quota-resume", undefined, { runId: "run-main-2" });
+  assert.ok(again.skipped);
+  assert.ok(!t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"));
+});
+
+for (const [label, change] of [
+  ["mode を off にされた", () => rows.set("quota-resume/mode", "off")],
+  ["片付け済みになった", () => {
+    const state = getT3State();
+    state.threads["t-half"].show.settled = true;
+    setT3State(state);
+  }],
+]) {
+  test(`やり直しの前に${label}ら、設定を書き戻さず知らせる`, async () => {
+    addThread("t-half");
+    const res = await execute("quota-resume", undefined, {
+      beforeStep: atSwitch(() => {
+        switchAway("t-half")();
+        change();
+      }),
+    });
+    assert.equal(res.value.actions[0].outcome, "restore-failed");
+    assert.ok(!t3Calls().some((c) => c.args.includes("--provider") || c.args[1] === "send"));
+    assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "restore-failed", threadId: "t-half" }]);
+  });
+}
 
 test("実行の途中で mode を off にしたら、残りは切り替えない", async () => {
   addThread("t-stop");

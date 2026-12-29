@@ -39,7 +39,7 @@ const DETECT_FAILURES_KEY = "quota-resume/detect-failures";
 
 // T3 の ID は URL エンコードした部分（%3A など）を含む
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9:._%-]{0,499}$/;
-const OPTION_ID = /^[A-Za-z0-9_.-]{1,64}$/;
+const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
 const INSTANCE_NAME = /^[A-Za-z]+$/;
 const MODEL_NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const MODEL_LABEL = /^[A-Za-z]+\/[a-z0-9][a-z0-9.-]*$/;
@@ -343,7 +343,8 @@ async function readThreadDetail(threadId: string): Promise<ShowThread | null> {
   return result.code === 0 ? parseShowOutput(result.stdout) : null;
 }
 
-function isEligibleShowThread(thread: ShowThread, nowMs: number): boolean {
+// 枠切れで失敗したまま、誰も片付けたり使い始めたりしていない
+function isUntouchedFailure(thread: ShowThread): boolean {
   if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit" || thread.latestRunId === null) {
     return false;
   }
@@ -353,12 +354,14 @@ function isEligibleShowThread(thread: ShowThread, nowMs: number): boolean {
   if (thread.delegatedFrom !== undefined && thread.delegatedFrom !== null) return false;
   if (thread.relationshipToParent !== undefined && thread.relationshipToParent !== null) return false;
   if (thread.creationSource !== undefined && thread.creationSource !== "mcp") return false;
-  if (formatModelLabel(thread.providerInstanceId, thread.model) === null) return false;
-  if (thread.hasUsageLimitResetAt) {
-    const resetMs = parseIsoMs(thread.usageLimitResetAt);
-    if (resetMs === null || resetMs - nowMs <= WAIT_MS) return false;
-  }
-  return true;
+  return formatModelLabel(thread.providerInstanceId, thread.model) !== null;
+}
+
+function isEligibleShowThread(thread: ShowThread, nowMs: number): boolean {
+  if (!isUntouchedFailure(thread)) return false;
+  if (!thread.hasUsageLimitResetAt) return true;
+  const resetMs = parseIsoMs(thread.usageLimitResetAt);
+  return resetMs !== null && resetMs - nowMs > WAIT_MS;
 }
 
 // ---- モデル選びと設定の読み書き ----
@@ -700,6 +703,9 @@ const switchCandidate = (
     }
 
     const recordEntry = store.entry(`${THREAD_PREFIX}${threadId}`, Schema.Unknown);
+    // 設定を戻せなかった失敗は、次の回に別のモデルへ重ねて切り替えないよう、送信失敗の上限と同じ扱いにする
+    const block = (switches: SwitchEntry[]) =>
+      recordEntry.set({ switches, sendFailure: { runId, count: MAX_SEND_FAILURES, at: nowIso } });
     const currentOpt = yield* recordEntry.get;
     let activeRecord = candidate.record;
     if (!Option.isNone(currentOpt)) {
@@ -712,15 +718,18 @@ const switchCandidate = (
     const priorAttempt = activeRecord.switches.find((entry) => entry.runId === runId);
     if (priorAttempt !== undefined) {
       const recheck = yield* Effect.promise(() => readThreadDetail(threadId));
-      const sent = recheck !== null && recheck.latestRunId !== runId;
+      const sent = recheck !== null && recheck.latestRunId !== null && recheck.latestRunId !== runId;
       return finish(priorAttempt.to, sent ? "sent" : "unconfirmed", true, sent ? [] : ["unconfirmed"]);
     }
 
     const target = pickTargetModel(availableModels, fromInstance, fromModel);
     const preDetail = yield* Effect.promise(() => readThreadDetail(threadId));
+    // 実行の途中で止める操作をされたら、以後はスレッドの設定も発言も変えない
+    const modeNow = yield* store.entry(MODE_KEY, Schema.Unknown).get;
+    const stopped = Option.isNone(modeNow) || modeNow.value !== "on";
 
     // 切り替えたあと送る前にやり直された場合は、送らずに控えへ戻して次の回に任せる。
-    // 戻さないと、本体の自動再開も働かないまま残る
+    // 戻さないと、本体の自動再開も働かないまま残る。戻せない・戻してはいけないときは知らせる
     if (
       target !== null &&
       saved?.instanceId === fromInstance &&
@@ -729,16 +738,17 @@ const switchCandidate = (
       preDetail.providerInstanceId === target.instanceId &&
       preDetail.model === target.model
     ) {
-      const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
       const to = `${target.instanceId}/${target.model}`;
-      return restored
-        ? finish(to, "configure-failed", true)
-        : finish(to, "restore-failed", true, ["restore-failed"]);
+      const restored =
+        !stopped && isUntouchedFailure(preDetail)
+          ? yield* Effect.promise(() => restoreThreadConfig(threadId, saved))
+          : false;
+      if (restored) return finish(to, "configure-failed", true);
+      yield* block(activeRecord.switches);
+      return finish(to, "restore-failed", true, ["restore-failed"]);
     }
 
-    // 実行の途中で止める操作をされたら、残りは切り替えない
-    const modeNow = yield* store.entry(MODE_KEY, Schema.Unknown).get;
-    if (Option.isNone(modeNow) || modeNow.value !== "on") return finish("", "changed", false);
+    if (stopped) return finish("", "changed", false);
 
     if (
       preDetail === null ||
@@ -762,9 +772,9 @@ const switchCandidate = (
     const readBack = yield* Effect.promise(() => readThreadConfig(threadId));
     if (!configured || !verifyTargetConfig(readBack, target)) {
       const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
-      return restored
-        ? finish(to, "configure-failed", true)
-        : finish(to, "restore-failed", true, ["restore-failed"]);
+      if (restored) return finish(to, "configure-failed", true);
+      yield* block(candidate.record.switches);
+      return finish(to, "restore-failed", true, ["restore-failed"]);
     }
 
     const baseSwitches = candidate.record.switches;
@@ -793,6 +803,7 @@ const switchCandidate = (
     const alerts: AlertReason[] = sendFailure.count >= MAX_SEND_FAILURES ? ["send-failed"] : [];
     const restored = yield* Effect.promise(() => restoreThreadConfig(threadId, saved));
     if (!restored) {
+      yield* block(baseSwitches);
       alerts.push("restore-failed");
       return finish(to, "restore-failed", true, alerts);
     }
