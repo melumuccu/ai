@@ -31,7 +31,7 @@ const git = (cwd, ...args) =>
 const guard = ({ version, misses = [], variable = "CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE", crash = false, swapped = false }) => `// ${version}
 const agy = process.argv.includes("--agy-cli") !== ${swapped};
 const deny = () => console.log(JSON.stringify(agy ? { decision: "deny" } : { hookSpecificOutput: { permissionDecision: "deny" } }));
-if (${crash}) process.exit(1);
+if (${crash} || process.env.SSH_AUTH_SOCK || process.env.SYNC_TEST_SECRET) process.exit(1);
 let text = "";
 for await (const chunk of process.stdin) text += chunk;
 try {
@@ -86,6 +86,7 @@ const guards = {
   renamed: commitUpstream(GUARD, guardFiles({ version: "3.0.0", variable: "OTHER_NAME" })),
   crash: commitUpstream(GUARD, guardFiles({ version: "3.0.1", crash: true })),
   swapped: commitUpstream(GUARD, guardFiles({ version: "3.0.3", swapped: true })),
+  inline: commitUpstream(GUARD, guardFiles({ version: "3.0.5", files: { ".claude-plugin/plugin.json": { name: "cc-safety-net", version: "3.0.5", hooks: claudeHooks("Write") } } })),
   narrowed: commitUpstream(GUARD, guardFiles({ version: "3.0.4", files: { "hooks/hooks.json": claudeHooks("Write") } })),
   hooks: commitUpstream(GUARD, guardFiles({ version: "3.0.2", files: { "hooks.json": agyHooks("node ./dist/bin/other.js") } })),
 };
@@ -180,7 +181,7 @@ function createMac({ pins = { guard: "old", stack: "old" } } = {}) {
     run(...args) {
       const result = spawnSync(join(repo, "scripts/sync-plugins-for-home.sh"), args, {
         encoding: "utf8",
-        env: { HOME: home, PATH: `${join(home, "bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, GIT_CONFIG_NOSYSTEM: "1", SSH_AUTH_SOCK: "agent" },
+        env: { HOME: home, PATH: `${join(home, "bin")}:${process.env.PATH}`, TMPDIR: process.env.TMPDIR, GIT_CONFIG_NOSYSTEM: "1", SSH_AUTH_SOCK: "agent", SYNC_TEST_SECRET: "x" },
       });
       assert.deepEqual(readdirSync(join(home, ".local/share/kf-plugins")).filter((entry) => entry.startsWith("work.")), [], "作業用のフォルダを残さない");
       return { ...result, text: result.stdout + result.stderr };
@@ -237,6 +238,7 @@ for (const [guardPin, reason] of [
   ["renamed", /見本「壊れた入力」が deny でなく allow/],
   ["crash", /見本「ls」が allow でなく broken/],
   ["swapped", /（claude）の見本「git reset --hard」が deny でなく broken[^]*（antigravity）の見本「git reset --hard」が deny でなく broken/],
+  ["inline", /（claude）の見本「ls」が allow でなく broken/],
   ["narrowed", /（claude）の見本「ls」が allow でなく broken/],
   ["hooks", /hooks\.json が想定と違い/],
   ["0".repeat(40), /を取れない/],

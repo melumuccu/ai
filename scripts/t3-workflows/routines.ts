@@ -1408,7 +1408,7 @@ async function readPull(name: BorrowedName, number: number): Promise<Pull> {
   const [state, merged, base, head, headRepo, changedFiles, mergeCommit] = output.trim().split("\t");
   // fork の同じ名前のブランチや、関係のない PR の番号を受け取らない
   if (base !== "main" || head !== importBranch(name) || headRepo !== slug) {
-    throw new Halt("pull", "PR の番号が、この指示書の取り込みの PR ではない");
+    throw new Halt("pull", `PR の番号が、この${kindOf(name)}の取り込みの PR ではない`);
   }
   const pull = { changedFiles: Number(changedFiles), mergeCommit };
   if (merged === "true") return { state: "merged", ...pull };
@@ -1490,7 +1490,7 @@ async function verifyImport(mirror: string, name: BorrowedName, commit: string, 
   const folders = parts.flatMap(({ copies }) => copies);
   const allowed = (file: string) => file === record || folders.some((folder) => file.startsWith(`${folder}/`));
   if (!files.flat().every((file) => file === null || allowed(file))) {
-    throw new Halt("verify", "取り込みの PR が、指示書のほかのファイルにも触っている");
+    throw new Halt("verify", `取り込みの PR が、${kindOf(name)}のほかのファイルにも触っている`);
   }
 
   // 次に見比べるときの土台になるので、記録も確かめる
@@ -1532,7 +1532,7 @@ async function checkPlugins(): Promise<string | null> {
 }
 
 // agy-fast は、版を固定して更新しない。本家が公開した脆弱性の情報だけを見る
-const FROZEN = { repo: "INK-Q/agy-fast", tag: "0.3.4" };
+const FROZEN = { repo: "INK-Q/agy-fast", repoId: 1463683138, tag: "0.3.4" };
 
 // 「>= 0.3.0, < 0.4.0」の形の範囲に入るか。読めない範囲は、入ることにして知らせる
 function isAffected(range: string, tag: string): boolean {
@@ -1545,6 +1545,9 @@ function isAffected(range: string, tag: string): boolean {
 }
 
 async function checkFrozen(): Promise<string | null> {
+  const identity = await runWithRetry("gh", ["api", `repos/${FROZEN.repo}`, "--jq", "[.id, .full_name] | @tsv"], { cwd: HOME });
+  if (identity.code !== 0) return describe("agy-fast の本家の repo の確認", identity);
+  if (identity.stdout.trim() !== `${FROZEN.repoId}\t${FROZEN.repo}`) return "agy-fast の本家の repo の名前か番号が、定義と違う";
   // 範囲の書かれていない情報は "" にして、当てはまることにする
   const query = '[.[] | select(.withdrawn_at == null) | if (.vulnerabilities // []) == [] then "" else .vulnerabilities[].vulnerable_version_range // "" end] | @json';
   const args = ["api", "--paginate", `repos/${FROZEN.repo}/security-advisories?per_page=100`, "--jq", query];

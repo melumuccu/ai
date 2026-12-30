@@ -66,6 +66,8 @@ if [[ -z "${revision}" ]]; then
   git -C "${REPO_ROOT}" fetch -q origin main
   revision=origin/main
 fi
+# 鍵が要るのは上の fetch だけ。本家のプログラムに渡さない
+unset SSH_AUTH_SOCK
 git -C "${REPO_ROOT}" show "${revision}:${LIST_FILE}" >"${work}/marketplace.json"
 short="$(git -C "${REPO_ROOT}" rev-parse --short "${revision}")"
 
@@ -78,7 +80,7 @@ tree_of() {
   local index
   index="$(mktemp -u "${work}/index.XXXXXX")"
   (
-    cd "$1"
+    cd "$1" || exit 1
     export GIT_INDEX_FILE="${index}" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
     git --git-dir="${work}/objects.git" --work-tree=. add -A -f -- . ':(exclude,top).in_use' ':(exclude,glob)**/.DS_Store'
     git --git-dir="${work}/objects.git" write-tree
@@ -98,7 +100,7 @@ build() {
   sha="$(list "${name}" .sha)"
   path="$(list "${name}" '.path // ""')"
   [[ "${url}" == https://github.com/* && "${sha}" =~ ^[0-9a-f]{40}$ ]] || stop "一覧の ${name} の形が違う"
-  env -u SSH_AUTH_SOCK git --git-dir="${work}/objects.git" fetch -q --no-tags --depth 1 "${url}" "${sha}" || stop "${name} の ${sha} を取れない"
+  git --git-dir="${work}/objects.git" fetch -q --no-tags --depth 1 "${url}" "${sha}" || stop "${name} の ${sha} を取れない"
   tree="$(git --git-dir="${work}/objects.git" rev-parse --verify --end-of-options "${sha}:${path}")"
   mkdir -p "${upstream}" "$(dirname "${patched}")"
   GIT_INDEX_FILE="${work}/${name}.index" git --git-dir="${work}/objects.git" read-tree "${tree}"
@@ -134,22 +136,23 @@ patch_hooks() {
 # 返事の形は、その AI が読むものだけを認める。もう一方の形で「止める」と答えても、実際には止まらない
 answer() {
   local agent="$1" dir="$2" input="$3" hooks command output deny allow
+  local clean=(env -i "HOME=${HOME}" "PATH=${PATH}" "TMPDIR=${TMPDIR:-/tmp}")
   if [[ "${agent}" == claude ]]; then
     deny='.hookSpecificOutput.permissionDecision == "deny"'
     allow='. == null or . == {}'
-    hooks="$(/usr/bin/jq -r '.hooks | strings' "${dir}/.claude-plugin/plugin.json")" || { echo broken; return; }
+    hooks="$(/usr/bin/jq -er '.hooks | if . == null then "hooks/hooks.json" else strings end' "${dir}/.claude-plugin/plugin.json")" || { echo broken; return; }
     # 全部の道具に効くフックが 1 つだけのときに限る。道具を絞られると、見本は止まっても実際には素通りする
     command="$(/usr/bin/jq -er '
       .hooks.PreToolUse
-      | select(length == 1 and (.[0].matcher // "" | IN("", "*")) and (.[0].hooks | length) == 1)
+      | select(length == 1 and (.[0].matcher | IN(null, "", "*")) and (.[0].hooks | length) == 1)
       | .[0].hooks[0] | select(.type == "command") | .command
-    ' "${dir}/${hooks:-hooks/hooks.json}")" || { echo broken; return; }
-    output="$(cd "${work}/sample" && CLAUDE_PLUGIN_ROOT="${dir}" env "${BLOCK_ON_FAILURE}=1" sh -c "${command}" <<<"${input}" 2>/dev/null)" || { echo broken; return; }
+    ' "${dir}/${hooks}")" || { echo broken; return; }
+    output="$(cd "${work}/sample" && "${clean[@]}" "CLAUDE_PLUGIN_ROOT=${dir}" "${BLOCK_ON_FAILURE}=1" sh -c "${command}" <<<"${input}" 2>/dev/null)" || { echo broken; return; }
   else
     deny='.decision == "deny"'
     allow='. == null or . == {} or .decision == "allow"'
     command="$(/usr/bin/jq -er '."cc-safety-net".PreToolUse[0].hooks[0].command' "${dir}/hooks.json")" || { echo broken; return; }
-    output="$(cd "${dir}" && env -u "${BLOCK_ON_FAILURE}" sh -c "${command}" <<<"${input}" 2>/dev/null)" || { echo broken; return; }
+    output="$(cd "${dir}" && "${clean[@]}" sh -c "${command}" <<<"${input}" 2>/dev/null)" || { echo broken; return; }
   fi
   if /usr/bin/jq -e "${deny}" <<<"${output:-null}" >/dev/null 2>&1; then
     echo deny
@@ -200,7 +203,7 @@ install_antigravity() {
 }
 
 claude_plugin() {
-  env -u SSH_AUTH_SOCK claude plugin "$@" </dev/null || stop "claude plugin $* に失敗"
+  claude plugin "$@" </dev/null || stop "claude plugin $* に失敗"
 }
 
 install_claude() {

@@ -911,7 +911,7 @@ function setPin(name, commit, touched) {
   git(AI, "push", "-q", "-f", "origin", "main");
 }
 
-function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES, of = "yomiyasu", advisories = [] } = {}) {
+function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES, of = "yomiyasu", advisories = [], frozenId = 1463683138 } = {}) {
   const { home, slug, recordFile } = of === "yomiyasu" ? { ...placeOf(of), recordFile: "skills-lock.json" } : placeOf(of);
   const { state = "open", merged = false, base = "main", head = `skill-update/${of}`, repo = slug, count = files.length } = pull;
   const mergeCommit = String(git(home, "log", "-1", "--format=%H", "origin/main", "--", recordFile)).trim();
@@ -925,6 +925,7 @@ function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", p
 ${cases.join("\n")}
 "api repos/${slug}/pulls/7 "*) printf '%s\\n' '${[state, merged, base, head, repo, count, mergeCommit].join("\t")}';;
 "api --paginate repos/${slug}/pulls/7/files"*) printf '%s\\n' '${files.map((file) => JSON.stringify([file, null].flat().slice(0, 2))).join("\n")}';;
+"api repos/INK-Q/agy-fast "*) printf '%s\\t%s\\n' '${frozenId}' 'INK-Q/agy-fast';;
 "api --paginate repos/INK-Q/agy-fast/security-advisories"*) printf '%s\\n' '${JSON.stringify(advisories)}';;
 "extension list") printf 'gh stack\\tgithub/gh-stack\\t%s\\n' '${extension}';;
 *) exit 9;;
@@ -1545,6 +1546,11 @@ for (const [title, advisories, affected] of [
 test("agy-fast の脆弱性の情報を読めなければ知らせる", async () => {
   setSkills({ ours: 1, github: { broken: "security-advisories" } });
   assert.match((await checkSkills()).agent.brief, /agy-fast の脆弱性の情報の取得: 終了コード 1/);
+});
+
+test("agy-fast の本家が作り直されていたら知らせる", async () => {
+  setSkills({ ours: 1, github: { frozenId: 1 } });
+  assert.match((await checkSkills()).agent.brief, /agy-fast の本家の repo の名前か番号が、定義と違う/);
 });
 
 const breakPlugins = (text) => write(PLUGINS_PROBLEM, text);
