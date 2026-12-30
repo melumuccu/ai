@@ -19,14 +19,10 @@ const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
 
-const PROJECT_NAMES = ["ai", "coding-ai", "my-assistants", "schedule-hub"];
+// 対象の repo 名とオーケストレーターの ID は手元の設定にだけ置く。ここは偽の値
+const PROJECT_NAMES = ["ai", "repo-b", "repo-c", "repo-d"];
 const PROJECT_PATHS = Object.fromEntries(PROJECT_NAMES.map((name) => [name, join(HOME, "projects", name)]));
-const ORCHESTRATORS = [
-  "mcp:launch:a42fcf16c6006c514ba098c4a1d6a96de3e1b83c5fed9ff155c92b34efb1c012",
-  "mcp:launch:4bd789583044012019aad0feba6c006a2b86d144e0430264115db480632b6ead",
-  "mcp:launch:ab57b4e98f736f2712f2d1c6e52fa7835005b5b9603f60a33dd32f203e7dd261",
-  "mcp:launch:491125c5cad9bd090f8364a3706542ca5cee6a481c67602a30334d7a3736a713",
-];
+const TARGETS = Object.fromEntries(PROJECT_NAMES.map((name) => [name, `fake-orchestrator:${name}`]));
 
 process.env.HOME = HOME;
 process.env.PATH = `${BIN}:${process.env.PATH}`;
@@ -389,7 +385,10 @@ function addFault(key, fault) {
 }
 
 beforeEach(() => {
-  rows = new Map([["quota-resume/mode", "on"]]);
+  rows = new Map([
+    ["quota-resume/mode", "on"],
+    ["quota-resume/targets", { ...TARGETS }],
+  ]);
   startedRuns = [];
   rmSync(T3_CALLS, { force: true });
   rmSync(PY_CALLS, { force: true });
@@ -501,10 +500,61 @@ test("record モードでも検知が 3 回続けて失敗したらカードを�
   assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "detect-failed", threadId: "" }]);
 });
 
+// ---- 対象の設定 ----
+
+for (const [label, targets] of [
+  ["ない", undefined],
+  ["null", null],
+  ["配列", ["ai"]],
+  ["文字列", "ai"],
+  ["空", {}],
+  ["repo 名が上の階層を指す", { ...TARGETS, "..": "fake-orchestrator:x" }],
+  ["repo 名に大文字がある", { ...TARGETS, Repo: "fake-orchestrator:x" }],
+  ["値が文字列でない", { ...TARGETS, "repo-e": 1 }],
+  ["値が ID の書式でない", { ...TARGETS, "repo-e": "bad id" }],
+  ["値が重複している", { ...TARGETS, "repo-e": TARGETS.ai }],
+]) {
+  test(`対象の設定が${label}のときは thread list を呼ばず、検知の失敗に数える`, async () => {
+    addThread("t1");
+    if (targets === undefined) rows.delete("quota-resume/targets");
+    else rows.set("quota-resume/targets", targets);
+    const res = await execute();
+    assert.deepEqual(res.value, { mode: "on", detectionFailed: true, actions: [] });
+    assert.deepEqual(t3Calls(), []);
+    assert.equal(rows.get("quota-resume/detect-failures"), 1);
+    assert.deepEqual(startedRuns, []);
+  });
+}
+
+test("record モードでも対象の設定がない回が 3 回続けばカードを出す", async () => {
+  rows.set("quota-resume/mode", "record");
+  rows.delete("quota-resume/targets");
+  await execute();
+  await execute();
+  assert.deepEqual(startedRuns, []);
+  await execute();
+  assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "detect-failed", threadId: "" }]);
+});
+
+test("見る repo は設定にあるものだけ", async () => {
+  rows.set("quota-resume/targets", { "repo-b": "fake-orchestrator:b" });
+  addThread("t-in", { project: "repo-b" });
+  addThread("t-out", { project: "repo-c" });
+  const res = await execute();
+  assert.deepEqual(res.value.actions.map((a) => a.threadId), ["t-in"]);
+  const listed = t3Calls().filter((c) => c.args[1] === "list").map((c) => c.args[c.args.indexOf("--project") + 1]);
+  assert.deepEqual(listed, [PROJECT_PATHS["repo-b"]]);
+});
+
+test("実物のオーケストレーターの ID をコードと試験に書かない", () => {
+  assert.doesNotMatch(SOURCE, /mcp(:|%3A)launch/);
+  assert.doesNotMatch(readFileSync(import.meta.filename, "utf8"), /mcp:launch:[0-9a-f]{16}/);
+});
+
 // ---- 正常な切り替え・再開文・古い台帳の掃除 ----
 
-test("対象 4 project から候補を検知し、モデルを切り替えて 4.6 の固定文を標準入力で送る", async () => {
-  addThread("t-sched", { project: "schedule-hub" });
+test("設定の repo から候補を検知し、モデルを切り替えて 4.6 の固定文を標準入力で送る", async () => {
+  addThread("t-sched", { project: "repo-d" });
   const res = await execute();
   assert.deepEqual(res.value, {
     mode: "on",
@@ -598,8 +648,8 @@ for (const [label, options] of [
   });
 }
 
-test("オーケストレーター定数 4 本の threadId はすべて除外する", async () => {
-  for (const id of ORCHESTRATORS) addThread(id);
+test("設定にあるオーケストレーターの threadId はすべて除外する", async () => {
+  for (const id of Object.values(TARGETS)) addThread(id);
   assert.ok((await execute()).skipped);
   assert.equal(t3Calls().some((c) => c.args[1] === "show" || c.args[1] === "configure" || c.args[1] === "send"), false);
 });
@@ -639,7 +689,7 @@ for (const [label, prepare] of [
 ]) {
   test(`検知の失敗（${label}）は数えつつ、ほかの project の候補は切り替える`, async () => {
     prepare();
-    addThread("t-good", { project: "my-assistants" });
+    addThread("t-good", { project: "repo-c" });
     const res = await execute();
     assert.equal(res.value.detectionFailed, true);
     assert.equal(rows.get("quota-resume/detect-failures"), 1);
@@ -660,7 +710,7 @@ test("検知の連続失敗は成功で 0 に戻り、3 回続いたときだけ
   assert.ok((await execute()).skipped);
   assert.equal(rows.get("quota-resume/detect-failures"), 0);
 
-  addFault(`list:${PROJECT_PATHS["coding-ai"]}`, { code: 1 });
+  addFault(`list:${PROJECT_PATHS["repo-b"]}`, { code: 1 });
   await execute();
   await execute();
   assert.equal(startedRuns.length, 0);

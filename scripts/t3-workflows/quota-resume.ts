@@ -6,16 +6,6 @@ const { workflow, step, ask, title, skip, every, store, start, Tick } = T3;
 
 const HOME = homedir();
 const AI_REPO = join(HOME, "projects/ai");
-const PROJECTS = ["ai", "coding-ai", "my-assistants", "schedule-hub"].map((name) =>
-  join(HOME, "projects", name),
-);
-const ORCHESTRATOR_THREAD_IDS = new Set([
-  "mcp:launch:a42fcf16c6006c514ba098c4a1d6a96de3e1b83c5fed9ff155c92b34efb1c012",
-  "mcp:launch:4bd789583044012019aad0feba6c006a2b86d144e0430264115db480632b6ead",
-  "mcp:launch:ab57b4e98f736f2712f2d1c6e52fa7835005b5b9603f60a33dd32f203e7dd261",
-  "mcp:launch:491125c5cad9bd090f8364a3706542ca5cee6a481c67602a30334d7a3736a713",
-]);
-
 const MODEL_SCRIPT =
   ".agents/skills/#kf-global-commands/kf-g-command-do-t3-orchestrator/scripts/check_model_availability.py";
 const SETTINGS_URL = "http://127.0.0.1:43112/api/settings";
@@ -33,6 +23,7 @@ const MIN_REMAINING_PERCENT = 20;
 const MAX_MODEL_CANDIDATES = 20;
 
 const MODE_KEY = "quota-resume/mode";
+const TARGETS_KEY = "quota-resume/targets";
 const THREAD_PREFIX = "quota-resume/thread/";
 const ALERT_PREFIX = "quota-resume/alert/";
 const DETECT_FAILURES_KEY = "quota-resume/detect-failures";
@@ -40,6 +31,7 @@ const DETECT_FAILURES_KEY = "quota-resume/detect-failures";
 // T3 の ID は URL エンコードした部分（%3A など）を含む
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9:._%-]{0,499}$/;
 const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/;
+const REPO_NAME = /^[a-z0-9][a-z0-9-]*$/;
 const INSTANCE_NAME = /^[A-Za-z]+$/;
 const MODEL_NAME = /^[a-z0-9][a-z0-9.-]*$/;
 const MODEL_LABEL = /^[A-Za-z]+\/[a-z0-9][a-z0-9.-]*$/;
@@ -179,7 +171,25 @@ function buildResumeMessage(from: string, to: string): string {
 1. 次に送る知らせに、モデルを切り替えたことを 1 行添える`;
 }
 
-// ---- 台帳と CLI 出力の検査 ----
+// ---- 対象・台帳・CLI 出力の検査 ----
+
+type Targets = { projects: string[]; orchestratorThreadIds: Set<string> };
+
+// 見る repo と、除外するオーケストレーターの対応を手元の設定から読む（公開 repo に置かないため）。
+// 1 つでも形が違えば全体を使わない。一部だけ通すと、除外の漏れたまま切り替えるため
+function parseTargets(value: unknown): Targets | null {
+  if (!isRecord(value)) return null;
+  const projects: string[] = [];
+  const orchestratorThreadIds = new Set<string>();
+  for (const [name, threadId] of Object.entries(value)) {
+    if (!REPO_NAME.test(name)) return null;
+    if (typeof threadId !== "string" || !IDENTIFIER.test(threadId)) return null;
+    if (orchestratorThreadIds.has(threadId)) return null;
+    projects.push(join(HOME, "projects", name));
+    orchestratorThreadIds.add(threadId);
+  }
+  return projects.length === 0 ? null : { projects, orchestratorThreadIds };
+}
 
 type SwitchEntry = { runId: string; at: string; from: string; to: string };
 type SendFailure = { runId: string; count: number; at: string };
@@ -595,11 +605,15 @@ const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
       if (atMs !== null && nowMs - atMs <= RETENTION_7D_MS) suppressedAlerts.push(key);
     }
 
+    const targetsOpt = yield* store.entry(TARGETS_KEY, Schema.Unknown).get;
+    const targets = Option.isNone(targetsOpt) ? null : parseTargets(targetsOpt.value);
+
     const candidates: Candidate[] = [];
     const seenThreads = new Set<string>();
-    let detectionFailed = false;
+    // 対象の設定がない・形が違う回は、検知の失敗に数える
+    let detectionFailed = targets === null;
 
-    for (const project of PROJECTS) {
+    for (const project of targets?.projects ?? []) {
       const listed = yield* Effect.promise(() =>
         run("t3", ["thread", "list", "--project", project, "--json"], { cwd: HOME }),
       );
@@ -627,7 +641,7 @@ const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
         if (item.relationshipToParent !== null) continue;
         if (item.delegatedFrom !== undefined && item.delegatedFrom !== null) continue;
         if (item.creationSource !== "mcp") continue;
-        if (ORCHESTRATOR_THREAD_IDS.has(item.threadId) || brokenThreads.has(item.threadId)) continue;
+        if (targets!.orchestratorThreadIds.has(item.threadId) || brokenThreads.has(item.threadId)) continue;
         if (nowMs - item.updatedAtMs < WAIT_MS) continue;
 
         const detail = yield* Effect.promise(() => readThreadDetail(item.threadId));
