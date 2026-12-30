@@ -1275,6 +1275,7 @@ for (const [name, payload, prepare, handlers = {}] of [
   ["dependency-fix", { repo: "my-assistants", items: [item("pr", 7)] }, () => {}, { onAgent: () => ({ results: [result(7, "owner-wait")] }) }],
   ["mem0-upstream-check", undefined, () => setUpstream("review_required"), { onAgent: () => ({ reported: true }) }],
   ["skill-update-check", undefined, () => (setSkills({ yomiyasu: THREE, ours: 1, github: MERGED }), rows.set(HOLD, heldPull("v3.5.0")))],
+  ["skill-update-import", { name: "t3-pstack", tag: "v3.2.0", commit: TARGET, marks: [] }, () => setOne("t3-pstack", { releases: STACK, github: { pull: OPEN, files: [PLUGINS_FILE] } }), { onAgent: () => waitReply }],
   ["skill-update-import", { name: "yomiyasu", tag: "v3.6.0", commit: TARGET, marks: ["code"] }, () => setSkills(), { onAgent: () => waitReply }],
 ]) {
   test(`${name}: どの step が 2 回走っても結果が同じ`, async () => {
@@ -1585,6 +1586,24 @@ for (const returned of [mergedReply, waitReply]) {
     assert.equal(rows.has("skill-update/cc-safety-net/month"), false);
   });
 }
+
+test("プラグイン: 返事の前にマージされ、この Mac に入ってもいなければ、両方を知らせる", async (context) => {
+  context.after(() => breakPlugins(""));
+  breakPlugins("x");
+  const { card } = await importOne("cc-safety-net");
+  assert.match(card.title, /オーナーの返事の前に、AI がマージした（入っているプラグインの検査: 終了コード 1）/);
+});
+
+test("検査のスクリプトが main と違えば、動かさずに知らせる", async (context) => {
+  const script = join(AI, "scripts/sync-plugins-for-home.sh");
+  const original = readFileSync(script, "utf8");
+  context.after(() => write(script, original));
+  setSkills({ ours: 1 });
+  write(script, `${original}# 書きかけ\n`);
+  const { agent } = await checkSkills();
+  assert.match(agent.brief, /sync-plugins-for-home\.sh が main と違う/);
+  assert.ok(!commands().some((line) => line.startsWith("sync-plugins")));
+});
 
 for (const [title, setup, problem, reason] of [
   ["一覧と Mac の中身が合う", {}],

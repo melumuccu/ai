@@ -1520,7 +1520,14 @@ async function verifyImport(mirror: string, name: BorrowedName, commit: string, 
 
 // この Mac に入っているプラグインが、main の一覧と同じか。見張りが見本の命令を止めるかも確かめる
 async function checkPlugins(): Promise<string | null> {
-  const result = await runWithRetry(join(AI_REPO, PLUGINS_SCRIPT), ["--check"], { cwd: AI_REPO, sshAgent: true });
+  // 書きかけや古いスクリプトで検査しない
+  const options = { cwd: AI_REPO };
+  const fetched = await runWithRetry("git", ["fetch", "-q", "origin", "main"], { ...options, sshAgent: true });
+  if (fetched.code !== 0) return describe("ai の fetch", fetched);
+  const compared = await run("git", ["diff", "--quiet", "origin/main", "--", PLUGINS_SCRIPT], options);
+  if (compared.code === 1) return `手元の ~/projects/ai の ${PLUGINS_SCRIPT} が main と違うので、入っているプラグインを検査できない`;
+  if (compared.code !== 0) return describe("ai の main との比較", compared);
+  const result = await runWithRetry(join(AI_REPO, PLUGINS_SCRIPT), ["--check"], { ...options, sshAgent: true });
   return result.code === 0 ? null : describe("入っているプラグインの検査", result);
 }
 
@@ -2088,7 +2095,7 @@ ${REFUSE_RULES}
    git rev-parse origin/main
    \`\`\`
 
-   最後の行に出た commit を控える（戻すときに使う）
+   最後の行に出た commit を控える（戻すときに使う）。「この版は取り込まない」の返事なら「取り込まないとき」へ進む。「失敗の原因を調べる」なら、この PR を変えずに調べ、結果を添えて \`[要確認]\` を送り直す。同じ \`--try\` がそのまま通ったときだけ次へ進む
 1. squash でマージする
 1. この Mac に入れる。\`~/projects/ai\` が \`main\` にいて、commit していない変更がないときだけ \`git -C ~/projects/ai pull --ff-only\` を実行し、\`~/projects/ai/${PLUGINS_SCRIPT}\` を動かして \`OK:\` を確かめる。できなければ、手元の変更に触らずに \`[要確認]\` を上げ、\`[本番反映]\` は入れたあとに送る
 1. \`[本番反映]\` を 1 通送る。書くもの: \`変わったこと\`（新旧の版と、監査の AI の要約。Claude Code は次に始める会話から、Antigravity は動いている会話でもすぐに効く）、\`PR\`（完全な URL と merge commit の SHA）、\`反映先\`（\`この Mac の Claude Code・Antigravity\`）、\`監査\`（\`escalation.md\` の書式と、監査した commit の SHA）、\`CI\`、\`戻し方\`${
@@ -2114,9 +2121,17 @@ async function inspectImport({ name, commit }: ImportTarget, outcome: string, nu
   try {
     const pull = await readPull(name, number);
     if (pull.state === "merged") {
-      await withMirror(name, (mirror) => verifyImport(mirror, name, commit, number, pull));
-      const early = { slug: "early", text: "オーナーの返事の前に、AI がマージした" };
-      return { state: "merged", problem: isPlugin(name) ? early : null };
+      const verified = withMirror(name, (mirror) => verifyImport(mirror, name, commit, number, pull));
+      if (!isPlugin(name)) {
+        await verified;
+        return { state: "merged", problem: null };
+      }
+      // 中身の確認に落ちても、返事の前にマージされたことを必ず知らせる
+      const found = await verified.then(() => "中身は、取り込む版と合っている", (error) => {
+        if (!(error instanceof Halt)) throw error;
+        return error.message;
+      });
+      return { state: "merged", problem: { slug: "early", text: `オーナーの返事の前に、AI がマージした（${found}）` } };
     }
     if (pull.state === "open" && outcome === "owner-wait") return { state: "owner-wait", problem: null };
     const text = pull.state === "open" ? "取り込みの PR が、マージされずに開いたまま" : "取り込みの PR が、マージされずに閉じている";

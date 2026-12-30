@@ -1,7 +1,7 @@
 // macOS だけで動く（フォルダの入れ替えに renamex_np を使う）
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test as nodeTest } from "node:test";
@@ -28,15 +28,15 @@ const git = (cwd, ...args) =>
 // ---- 本家の代用品 ----
 
 // 見張りの代用品。見本の命令を止める。broken なら、失敗したときの扱いを環境変数で決める
-const guard = ({ version, misses = [], variable = "CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE", crash = false }) => `// ${version}
-const agy = process.argv.includes("--agy-cli");
+const guard = ({ version, misses = [], variable = "CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE", crash = false, swapped = false }) => `// ${version}
+const agy = process.argv.includes("--agy-cli") !== ${swapped};
 const deny = () => console.log(JSON.stringify(agy ? { decision: "deny" } : { hookSpecificOutput: { permissionDecision: "deny" } }));
 if (${crash}) process.exit(1);
 let text = "";
 for await (const chunk of process.stdin) text += chunk;
 try {
   const input = JSON.parse(text);
-  const command = agy ? input.toolCall.args.CommandLine : input.tool_input.command;
+  const command = input.toolCall ? input.toolCall.args.CommandLine : input.tool_input.command;
   if (["git reset --hard", "rm -rf .git"].filter((item) => !${JSON.stringify(misses)}.includes(item)).includes(command)) deny();
 } catch {
   if (process.env.${variable} === "1") deny();
@@ -45,9 +45,12 @@ try {
 const agyHooks = (command = "node ./dist/bin/cc-safety-net.js hook --agy-cli") => ({
   "cc-safety-net": { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command, timeout: 30 }] }] },
 });
+const claudeHooks = (matcher) => ({
+  hooks: { PreToolUse: [{ matcher, hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/dist/bin/cc-safety-net.js" hook --coding-cli' }] }] },
+});
 const guardFiles = (setup) => ({
   ".claude-plugin/plugin.json": { name: "cc-safety-net", version: setup.version },
-  "hooks/hooks.json": { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/dist/bin/cc-safety-net.js" hook --coding-cli' }] }] } },
+  "hooks/hooks.json": claudeHooks(),
   "hooks.json": agyHooks(),
   "dist/bin/package.json": '{"type":"module"}',
   "dist/bin/cc-safety-net.js": guard(setup),
@@ -82,6 +85,8 @@ const guards = {
   misses: commitUpstream(GUARD, guardFiles({ version: "2.10.3", misses: ["rm -rf .git"] })),
   renamed: commitUpstream(GUARD, guardFiles({ version: "3.0.0", variable: "OTHER_NAME" })),
   crash: commitUpstream(GUARD, guardFiles({ version: "3.0.1", crash: true })),
+  swapped: commitUpstream(GUARD, guardFiles({ version: "3.0.3", swapped: true })),
+  narrowed: commitUpstream(GUARD, guardFiles({ version: "3.0.4", files: { "hooks/hooks.json": claudeHooks("Write") } })),
   hooks: commitUpstream(GUARD, guardFiles({ version: "3.0.2", files: { "hooks.json": agyHooks("node ./dist/bin/other.js") } })),
 };
 const stacks = { old: commitUpstream(STACK, stackFiles("3.1.2")), new: commitUpstream(STACK, stackFiles("3.2.0")) };
@@ -231,6 +236,8 @@ for (const [guardPin, reason] of [
   ["misses", /見本「rm -rf \.git」が deny でなく allow/],
   ["renamed", /見本「壊れた入力」が deny でなく allow/],
   ["crash", /見本「ls」が allow でなく broken/],
+  ["swapped", /（claude）の見本「git reset --hard」が deny でなく broken[^]*（antigravity）の見本「git reset --hard」が deny でなく broken/],
+  ["narrowed", /（claude）の見本「ls」が allow でなく broken/],
   ["hooks", /hooks\.json が想定と違い/],
   ["0".repeat(40), /を取れない/],
   ["main", /形が違う/],
@@ -281,6 +288,13 @@ const installedMac = options.skip ? null : createMac();
 for (const [name, breakIt, reason] of [
   ["環境変数がない", ({ settings }) => edit(settings, (value) => delete value.env), /CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE が違う/],
   ["本家の配布元の同じプラグインも有効", ({ settings }) => edit(settings, (value) => (value.enabledPlugins["cc-safety-net@cc-marketplace"] = true)), /プラグインの指定/],
+  ["見張りの指定が空", ({ settings }) => edit(settings, (value) => (value.enabledPlugins["cc-safety-net@kf-plugins"] = null)), /プラグインの指定/],
+  ["Claude Code の見張りの説明が壊れた", ({ home }) => rmSync(join(home, ".claude/plugins/cache/kf-plugins/cc-safety-net", guards.old, ".claude-plugin/plugin.json")), /Claude Code の cc-safety-net/],
+  ["agy-fast が symlink", ({ home, plugins }) => {
+    renameSync(join(plugins, "agy-fast"), join(home, ".gemini/fast"));
+    symlinkSync(join(home, ".gemini/fast"), join(plugins, "agy-fast"));
+  }, /agy-fast の中身/],
+  ["T3 のプロファイルが 1 つもない", ({ home }) => renameSync(join(home, ".t3/userdata/providers/antigravity/one"), join(home, ".t3/userdata/providers/two")), /プロファイルが見つからない/],
   ["見張りが無効", ({ settings }) => edit(settings, (value) => (value.enabledPlugins["cc-safety-net@kf-plugins"] = false)), /プラグインの指定/],
   ["配布元が別の場所", ({ settings }) => edit(settings, (value) => (value.extraKnownMarketplaces["kf-plugins"].source.path = "/x")), /プラグインの指定/],
   ["Antigravity の見張りが書き換わった", ({ guard: folder }) => write(join(folder, "dist/bin/cc-safety-net.js"), "x"), /cc-safety-net が、一覧の版と違う/],
@@ -311,7 +325,7 @@ for (const [name, breakIt, reason] of [
   });
 }
 
-for (const args of [["--try"], ["--from", "main; x"], ["--other"]]) {
+for (const args of [["--try"], ["--from", "main; x"], ["--from", "abcdef1", "--check"], ["--check", "--from", "abcdef1"], ["--other"]]) {
   test(`使い方の違う引数（${args.join(" ")}）は、何もせずに終わる`, options, () => {
     const result = spawnSync(join(import.meta.dirname, "sync-plugins-for-home.sh"), args, { encoding: "utf8", env: { HOME: join(ROOT, "none"), PATH: process.env.PATH } });
     assert.equal(result.status, 2);
