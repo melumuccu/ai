@@ -66,7 +66,7 @@
 <!-- 複数ファイル実装・設計変更・原因不明バグのときだけ入れる -->
 ## 最初に行うこと（必須）
 作業前に `t3-pstack:poteto-mode` の SKILL.md を全文読み、必要な範囲でサブエージェント（`delegate_task`）を使う（モデル・思考量は `~/.agents/skills/kf-g-command-do-t3-orchestrator/references/child-brief.md` の「モデルと思考量」節の 4 ステップどおり、設定 API・`orchestrator_capabilities`・同梱スクリプト `check_model_availability.py` で事前確認してから指定し、利用不可・失敗時は承認済み定額枠内で自律代用する。生の `t3 usage limits`・キャッシュ・DB の直接読取は禁止）。
-場所: Claude は `~/.claude/plugins/cache/t3-pstack/...`、Antigravity は `~/.t3/userdata/providers/antigravity/<hash>/config/plugins/t3-pstack/skills/poteto-mode/SKILL.md`。
+場所: Claude は `~/.claude/plugins/cache/kf-plugins/t3-pstack/...`、Antigravity は `~/.t3/userdata/providers/antigravity/<hash>/config/plugins/t3-pstack/skills/poteto-mode/SKILL.md`。
 
 ## ゴール
 <何ができたら終わりか。確かめられる形で>

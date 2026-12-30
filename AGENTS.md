@@ -29,4 +29,9 @@
 1. スクリプトが `OK:` で終わることを確かめる。`~/.agents/skills` が main と一致し、`~/.claude/skills`・`~/.gemini/config/skills` がそこへの symlink で、T3 の Antigravity プロファイルの `config/skills` が `~/.gemini/config/skills` を指すことを検査する。
 1. 反映先は「この Mac の `~/.agents/skills`（Claude Code・Antigravity）」と書く。
 
+プラグインの一覧（`plugins/marketplace.json`）か `scripts/sync-plugins-for-home.sh` を変えた PR は、main へのマージ後に作業スレッドが次を行う。一覧の commit は、オーナーの返事なしに変えない。
+
+1. `~/projects/ai` を `pull --ff-only` し、`scripts/sync-plugins-for-home.sh` を実行して `OK:` で終わることを確かめる（README の「プラグインを決めた版だけ入れる」）。
+1. 反映先は「この Mac の Claude Code・Antigravity」と書く。
+
 配布しないものだけを変えた PR（`#kf-local`、`packages/kf-lint`、README など）は「反映なし」とし、反映先を `main（配布なし）` と書く。
