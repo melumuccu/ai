@@ -1,0 +1,24 @@
+{
+  "name": "kf-plugins",
+  "description": "点検済みの版（commit）に固定した、よそのプラグインの一覧",
+  "owner": { "name": "melumuccu" },
+  "plugins": [
+    {
+      "name": "t3-pstack",
+      "source": {
+        "source": "git-subdir",
+        "url": "https://github.com/chhoumann/t3-pstack.git",
+        "path": "plugins/pstack",
+        "sha": "98fe7ae48ddfa2885a1768e100a3beceb15f6fe2"
+      }
+    },
+    {
+      "name": "cc-safety-net",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/kenryu42/cc-safety-net.git",
+        "sha": "c138ec51b461722709aad0262d84495ca5282508"
+      }
+    }
+  ]
+}

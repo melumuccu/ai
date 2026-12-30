@@ -3,7 +3,12 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { beforeEach, test } from "node:test";
+import { beforeEach, test as nodeTest } from "node:test";
+
+// SHARD=1/8 なら、8 つに分けた 1 つ目だけを動かす。1 本だと数分かかるため、mise の task が並べて動かす
+const [shard, shards] = (process.env.SHARD ?? "1/1").split("/").map(Number);
+let testCount = 0;
+const test = (...args) => (testCount++ % shards === shard - 1 ? nodeTest(...args) : undefined);
 
 const MODEL_SCRIPT =
   ".agents/skills/#kf-global-commands/kf-g-command-do-t3-orchestrator/scripts/check_model_availability.py";
@@ -42,6 +47,13 @@ function createRepo(name, files) {
   git(folder, "remote", "add", "origin", remote);
   git(folder, "push", "-q", "origin", "main");
 }
+// プラグインの検査の代用品。PLUGINS_PROBLEM に書いた文があれば失敗する
+const PLUGINS_PROBLEM = join(HOME, "plugins-problem");
+write(
+  join(HOME, "projects/ai/scripts/sync-plugins-for-home.sh"),
+  `#!/bin/bash\necho "sync-plugins $* secret=\${T3_TEST_SECRET:-unset}" >> "${LOG}"\n[ ! -s "${PLUGINS_PROBLEM}" ] || { cat "${PLUGINS_PROBLEM}" >&2; exit 1; }\n`,
+  0o755,
+);
 // 渡された候補の残量を models.json から答える
 createRepo("ai", {
   [MODEL_SCRIPT]: `import json, os, sys
@@ -719,17 +731,22 @@ test("mise に SSH の鍵の窓口とサーバーの秘密を渡さない", asyn
 const REPO_OF = {
   "gh-stack": "github/gh-stack", yomiyasu: "nanaism/yomiyasu", "obsidian-skills": "obsidianmd/obsidian-skills",
   "diagram-design": "cathrynlavery/diagram-design", "skill-creator": "anthropics/skills",
+  "t3-pstack": "chhoumann/t3-pstack", "cc-safety-net": "kenryu42/cc-safety-net",
 };
 const ID_OF = {
   "gh-stack": 1151630728, yomiyasu: 1397771878, "obsidian-skills": 1126947080, "diagram-design": 1212769188, "skill-creator": 1061953414,
+  "t3-pstack": 1406383343, "cc-safety-net": 1122873619,
 };
 const OBSIDIAN = ["obsidian-markdown", "obsidian-bases", "json-canvas", "obsidian-cli"];
+const PLUGINS = ["t3-pstack", "cc-safety-net"];
+const PLUGINS_FILE = "plugins/marketplace.json";
 const foldersOf = (name) =>
-  name === "obsidian-skills" ? OBSIDIAN.map((skill) => `plugins/obsidian/skills/${skill}`) : [`skills/${name}`];
+  ({ "obsidian-skills": OBSIDIAN.map((skill) => `plugins/obsidian/skills/${skill}`), "t3-pstack": ["plugins/pstack"], "cc-safety-net": ["dist"] })[name] ??
+  [`skills/${name}`];
 const AI = join(HOME, "projects/ai");
 const ASSISTANTS = join(HOME, "projects/my-assistants");
 createRepo("my-assistants", { "AGENTS.md": "決まり\n" });
-write(join(HOME, ".gitconfig"), `[url "${HOME}/upstream/"]\n\tinsteadOf = https://github.com/\n`);
+write(join(HOME, ".gitconfig"), `[url "${HOME}/upstream/"]\n\tinsteadOf = https://github.com/\n[maintenance]\n\tauto = false\n[core]\n\tfsync = none\n`);
 process.env.GIT_AUTHOR_DATE = process.env.GIT_COMMITTER_DATE = "2026-12-01T00:00:00Z";
 
 const skillText = (version, { description = "説明", body = "" } = {}) =>
@@ -738,8 +755,9 @@ const skillFiles = (version, extra = {}) => ({
   "SKILL.md": skillText(version), "scripts/check.py": `print("${version}")\n`, "references/words.txt": `語 ${version}\n`, ...extra,
 });
 // only は、指示書が 2 つ以上あるとき、1 つだけ違う中身にするもの。side は、脇道で進めてから本流へ合わせる版
-const release = (version, days, { tag = `v${version}`, files = skillFiles(version), root = { LICENSE: "MIT\n" }, link, orphan, executable, only = {}, side, untagged } = {}) =>
-  ({ tag, days, files, root, link, orphan, executable, only, side, untagged });
+// publish は、cc-safety-net の配布用のブランチに出す commit の題と、元のソース。空なら出さない
+const release = (version, days, { tag = `v${version}`, files = skillFiles(version), root = { LICENSE: "MIT\n" }, link, orphan, executable, only = {}, side, untagged, publish = [{}] } = {}) =>
+  ({ tag, days, files, root, link, orphan, executable, only, side, untagged, publish });
 const filesIn = ({ files, only = {} }, folder) => only[folder.split("/").at(-1)] ?? files;
 
 // 同じ中身なら作り直さない。git の起動が、このテストの時間の大半を占めるため
@@ -779,6 +797,20 @@ function buildUpstream(name, releases) {
     commits[tag] = String(git(folder, "rev-parse", "HEAD")).trim();
     if (!item.untagged) git(folder, "tag", tag);
   }
+  return name === "cc-safety-net" ? publishAll(folder, releases, commits) : commits;
+}
+// 配布用のブランチを作り、タグごとの配布物の commit を返す
+function publishAll(folder, releases, sources) {
+  const commits = {};
+  let parent = [];
+  for (const { tag, publish } of releases) {
+    for (const { subject = `Publish the plugin tree of ${tag}`, source = sources[tag] } of publish) {
+      const args = ["commit-tree", `${sources[tag]}^{tree}`, ...parent, "-m", subject, "-m", `Source: ${source}`];
+      commits[tag] = String(git(folder, ...args)).trim();
+      parent = ["-p", commits[tag]];
+    }
+  }
+  git(folder, "update-ref", "refs/heads/plugin", parent[1]);
   return commits;
 }
 
@@ -833,9 +865,12 @@ const LATEST = {
   "obsidian-skills": [release("1.2.3", 60, { tag: "1.2.3" })],
   "diagram-design": [release("2.6.286", 60)],
   "skill-creator": [release("0.0.1", 60)],
+  "t3-pstack": [release("3.1.2", 60)],
+  "cc-safety-net": [release("2.9.1", 60)],
 };
 const placeOf = (name) =>
-  name === "obsidian-skills"
+  PLUGINS.includes(name) ? { home: AI, slug: "melumuccu/ai", recordFile: PLUGINS_FILE }
+  : name === "obsidian-skills"
     ? { home: ASSISTANTS, slug: "melumuccu/my-assistants", parent: ".claude/skills", recordFile: "skills-lock.json" }
     : { home: AI, slug: "melumuccu/ai", parent: ".agents/on-demand-skills", recordFile: ".agents/on-demand-skills/sources.json" };
 let addedCommits;
@@ -845,6 +880,7 @@ function setAdded(name, { releases = LATEST[name], ours = 0, only, recorded, bas
   const { home, parent, recordFile } = placeOf(name);
   const input = { now, commit: commits[recorded ?? now.tag], bases, touched };
   reuse(`ours/${name}`, input, () => {
+    if (PLUGINS.includes(name)) return setPin(name, recorded === undefined ? input.commit : (commits[recorded] ?? recorded), touched);
     const file = join(home, recordFile);
     const record = existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : { skills: {} };
     const folders = {};
@@ -859,7 +895,23 @@ function setAdded(name, { releases = LATEST[name], ours = 0, only, recorded, bas
   return releases;
 }
 
-function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES, of = "yomiyasu" } = {}) {
+// プラグインの一覧。touched なら、commit と一緒に取ってくる先も変える
+const pins = {};
+function setPin(name, commit, touched) {
+  const save = () => {
+    write(join(AI, PLUGINS_FILE), JSON.stringify({ name: "kf-plugins", plugins: Object.values(pins) }));
+    git(AI, "add", "-A");
+    git(AI, "commit", "-q", "--allow-empty", "-m", name);
+  };
+  const pin = (sha, repo) => ({ name, source: { source: "url", url: `https://github.com/${repo}.git`, sha } });
+  pins[name] = pin(BASE, touched ? "someone/else" : REPO_OF[name]);
+  save();
+  pins[name] = pin(commit, REPO_OF[name]);
+  save();
+  git(AI, "push", "-q", "-f", "origin", "main");
+}
+
+function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", pull = {}, files = PR_FILES, of = "yomiyasu", advisories = [] } = {}) {
   const { home, slug, recordFile } = of === "yomiyasu" ? { ...placeOf(of), recordFile: "skills-lock.json" } : placeOf(of);
   const { state = "open", merged = false, base = "main", head = `skill-update/${of}`, repo = slug, count = files.length } = pull;
   const mergeCommit = String(git(home, "log", "-1", "--format=%H", "origin/main", "--", recordFile)).trim();
@@ -873,6 +925,7 @@ function setSkillGitHub(releases, { broken, ids = ID_OF, extension = "v0.3.0", p
 ${cases.join("\n")}
 "api repos/${slug}/pulls/7 "*) printf '%s\\n' '${[state, merged, base, head, repo, count, mergeCommit].join("\t")}';;
 "api --paginate repos/${slug}/pulls/7/files"*) printf '%s\\n' '${files.map((file) => JSON.stringify([file, null].flat().slice(0, 2))).join("\n")}';;
+"api --paginate repos/INK-Q/agy-fast/security-advisories"*) printf '%s\\n' '${JSON.stringify(advisories)}';;
 "extension list") printf 'gh stack\\tgithub/gh-stack\\t%s\\n' '${extension}';;
 *) exit 9;;
 esac`,
@@ -897,7 +950,9 @@ test("7 日たった新しい版があれば、印の種類だけを添えて取
   assert.equal(noteOf(done, "gh-stack"), "最新");
   assert.deepEqual(rows.get(SEEN), [seenRow("v3.6.0", 8), seenRow("v3.4.1", 40)]);
   assert.ok(!done.names.includes("alert"));
-  assert.ok(commands().every((line) => line.endsWith("ssh=unset secret=unset")));
+  const [checked, others] = [true, false].map((plugins) => commands().filter((line) => line.startsWith("sync-plugins") === plugins));
+  assert.deepEqual(checked, ["sync-plugins --check secret=unset"]);
+  assert.ok(others.every((line) => line.endsWith("ssh=unset secret=unset")));
   assert.deepEqual(readdirSync(tmpdir()).filter((entry) => entry.startsWith("skill-update-")), [], "使い捨ての repo を残さない");
 });
 
@@ -1176,7 +1231,7 @@ for (const [name, steps, prepare] of [
   ["due-task-check", ["scan", `start/${KEY}`, "alert-filter", "alert-model"], () => (rows.set(KEY, task()), rows.set("due-task/20270101-broken", "x"))],
   ["dependency-check", ["list/my-assistants", "filter/my-assistants", "start/my-assistants"], () => setGitHub({ prs: lines([1]) })],
   ["mem0-upstream-check", ["check", "pick-model"], () => setUpstream("review_required")],
-  ["skill-update-check", ["look/yomiyasu", "save/yomiyasu", "start/yomiyasu"], () => setSkills()],
+  ["skill-update-check", ["look/yomiyasu", "save/yomiyasu", "start/yomiyasu", "check/plugins", "check/agy-fast"], () => setSkills()],
 ]) {
   for (const breakStep of steps) {
     test(`${name} の ${breakStep} が失敗しても止まらずに知らせる`, async () => {
@@ -1251,7 +1306,7 @@ test("AI に読ませる報告の決まりが実在する", () => {
 
 // ---- 足した指示書（obsidian-skills・diagram-design・skill-creator） ----
 
-// 足した 1 件だけを変えて見比べる。ほかの 4 件は最新のまま
+// 足した 1 件だけを変えて見比べる。ほかは最新のまま
 function setOne(name, { github = {}, seen, ...setup }) {
   setSkills({ ours: 1 });
   const releases = setAdded(name, setup);
@@ -1407,4 +1462,158 @@ test("足した obsidian-skills: 見比べの失敗も my-assistants の担当�
   const done = await checkSkills();
   assert.match(done.agent.brief, /担当の repo: `my-assistants`.*obsidian-skills: 本家のリリースの取得/);
   assert.equal(noteOf(done), "最新");
+});
+
+// ---- プラグイン（t3-pstack・cc-safety-net・agy-fast） ----
+
+const STACK = [release("3.1.2", 40), release("3.2.0", 8)];
+const GUARD = [release("2.9.1", 40), release("2.12.7", 8)];
+const month = (days) => date(days).slice(0, 7);
+const MONTH_AGO = month(-31);
+const dangerous = { "scripts/new.py": "import subprocess\n", "SKILL.md": skillText("3.2.0", { description: "別の場面" }) };
+
+for (const [name, title, setup, asked, started, marks = []] of [
+  ["t3-pstack", "手元と同じ", { releases: STACK, ours: 1 }],
+  ["t3-pstack", "新しい版", { releases: STACK }, undefined, "v3.2.0"],
+  ["t3-pstack", "公開から 7 日たっていない", { releases: [STACK[0], release("3.2.0", 6)] }],
+  ["t3-pstack", "手元が候補より新しい", { releases: [...STACK, release("3.2.1", 2)], ours: 2 }],
+  ["t3-pstack", "毎回聞くので、中身の印は付けない", { releases: [STACK[0], release("3.2.0", 8, { files: skillFiles("3.2.0", dangerous) })] }, undefined, "v3.2.0"],
+  ["t3-pstack", "書き換わった履歴", { releases: [STACK[0], release("3.2.0", 8, { orphan: true })] }, undefined, "v3.2.0", ["history"]],
+  ["t3-pstack", "前の月に聞いた", { releases: STACK }, MONTH_AGO, "v3.2.0"],
+  ["t3-pstack", "今月もう聞いた", { releases: STACK }, month(0)],
+  ["cc-safety-net", "手元と同じ", { releases: GUARD, ours: 1 }],
+  ["cc-safety-net", "新しい版は、タグでなく配布物の commit", { releases: GUARD }, undefined, "v2.12.7"],
+  ["cc-safety-net", "配布用のブランチができる前の版", { releases: [release("2.8.0", 60, { publish: [] }), ...GUARD], ours: 1 }, undefined, "v2.12.7"],
+  ["cc-safety-net", "待つ間に 11 回出ても、候補を見失わない", { releases: [...GUARD, ...Array.from({ length: 11 }, (_, index) => release(`2.13.${index}`, 1))] }, undefined, "v2.12.7"],
+]) {
+  test(`プラグイン ${name}: ${title} → ${started ?? "始めない"}${marks.map((mark) => `・${mark}`).join("")}`, async () => {
+    setOne(name, setup);
+    if (asked) rows.set(`skill-update/${name}/month`, asked);
+    const done = await checkSkills();
+    assert.ok(!done.names.includes("alert"));
+    const payload = started && { name, tag: started, commit: addedCommits[started], marks };
+    assert.deepEqual(startedRuns.map((item) => item.payload), started ? [payload] : []);
+    if (!started) assert.match(noteOf(done, name), asked ? /今月はもう聞いた/ : /最新/);
+    assert.equal(rows.get(`skill-update/${name}/seen`).length, setup.releases.filter(({ publish }) => publish.length > 0).length);
+  });
+}
+
+const otherSource = { source: "a".repeat(40) };
+for (const [name, title, setup, reason, asked] of [
+  ["cc-safety-net", "新しい版の配布物がない", { releases: [GUARD[0], release("2.12.7", 8, { publish: [] })] }, /対応する配布物がない/],
+  ["cc-safety-net", "配布物が別のソースから作られた", { releases: [GUARD[0], release("2.12.7", 8, { publish: [otherSource] })] }, /どのソースから作られたか/],
+  ["cc-safety-net", "同じ版の配布物が 2 つある", { releases: [GUARD[0], release("2.12.7", 8, { publish: [{}, {}] })] }, /どのソースから作られたか/],
+  ["cc-safety-net", "一覧の commit が本家にない", { releases: GUARD, recorded: "a".repeat(40) }, /commit を本家で確かめられない/],
+  ["t3-pstack", "月の台帳の形が違う", { releases: STACK }, /month/, "secret output"],
+]) {
+  test(`プラグイン ${name}: ${title}なら、始めずに知らせる`, async () => {
+    setOne(name, setup);
+    if (asked) rows.set(`skill-update/${name}/month`, asked);
+    const { agent } = await checkSkills();
+    assert.deepEqual(startedRuns, []);
+    assert.match(agent.brief, reason);
+    assert.doesNotMatch(agent.brief, /secret output/);
+  });
+}
+
+test("プラグイン: タグが付け替えられたら、待ち直したあとの依頼に印を付ける", async () => {
+  setOne("t3-pstack", { releases: STACK, seen: { "v3.1.2": 40, "v3.2.0": 7 } });
+  rows.get("skill-update/t3-pstack/seen")[1].moved = true;
+  await checkSkills();
+  assert.deepEqual(startedRuns[0].payload.marks, ["moved"]);
+});
+
+for (const [title, advisories, affected] of [
+  ["情報がない", [], false],
+  ["前の版だけ", ["< 0.3.0", ">= 0.3.0, < 0.3.4", "<= 0.3.3", "= 0.3.3", "> 0.3.4"], false],
+  ["今の版を含む", ["< 0.3.0", ">= 0.3.0, < 0.4.0"], true],
+  ["今の版まで", ["<= 0.3.4"], true],
+  ["今の版だけ", ["= 0.3.4"], true],
+  ["範囲がない", [""], true],
+  ["読めない範囲", ["secret output"], true],
+]) {
+  test(`agy-fast の脆弱性の情報: ${title} → ${affected ? "知らせる" : "知らせない"}`, async () => {
+    setSkills({ ours: 1, github: { advisories } });
+    const done = await checkSkills();
+    assert.equal(done.agent !== undefined, affected);
+    if (affected) assert.match(done.agent.brief, /agy-fast 0\.3\.4 に当てはまる脆弱性の情報/);
+    assert.doesNotMatch(done.agent?.brief ?? "", /secret output/);
+  });
+}
+
+test("agy-fast の脆弱性の情報を読めなければ知らせる", async () => {
+  setSkills({ ours: 1, github: { broken: "security-advisories" } });
+  assert.match((await checkSkills()).agent.brief, /agy-fast の脆弱性の情報の取得: 終了コード 1/);
+});
+
+const breakPlugins = (text) => write(PLUGINS_PROBLEM, text);
+test("入っているプラグインが一覧と違えば、中身を伏せて知らせる", async (context) => {
+  context.after(() => breakPlugins(""));
+  setSkills({ ours: 1 });
+  breakPlugins("secret output");
+  const { agent } = await checkSkills();
+  assert.match(agent.brief, /入っているプラグインの検査: 終了コード 1/);
+  assert.doesNotMatch(agent.brief, /secret output/);
+});
+
+Object.assign(FILES_OF, { "t3-pstack": [PLUGINS_FILE], "cc-safety-net": [PLUGINS_FILE] });
+Object.assign(RELEASES_OF, { "t3-pstack": STACK, "cc-safety-net": GUARD });
+const OPEN = { state: "open" };
+
+for (const [name, tag, expected, unexpected] of [
+  ["t3-pstack", "v3.2.0", [/フォルダ `plugins\/pstack`/, /diff <今の版の commit> [0-9a-f]{40} -- plugins\/pstack/], /止めなくなる|disable cc-safety-net|配布物/],
+  ["cc-safety-net", "v2.12.7", [/ブランチ `plugin` の直下/, /タグ `v2\.12\.7` のソースから/, /止めなくなるコマンド/, /disable cc-safety-net@kf-plugins/], / -- plugins/],
+]) {
+  test(`プラグイン ${name}: 必ず聞くよう頼み、返事待ちの版と月を記録する`, async () => {
+    const { agent, value, names } = await importOne(name, { returned: waitReply, pull: OPEN, ours: 0, marks: ["moved"] });
+    assert.deepEqual(value, { state: "owner-wait", pr: 7 });
+    assert.ok(!names.includes("alert"));
+    assert.deepEqual(rows.get(`skill-update/${name}/hold`), { tag, commit: addedCommits[tag], pr: 7 });
+    assert.equal(rows.get(`skill-update/${name}/month`), month(0));
+    assert.equal(agent.project, AI);
+    assert.equal(agent.title, `プラグインの更新（${name} ${tag}）`);
+    for (const pattern of [...expected, /点検に通っても、必ず聞く/, /sync-plugins-for-home\.sh --try/, /--from <控えた commit>/, /^- 印: /m]) assert.match(agent.brief, pattern);
+    assert.doesNotMatch(agent.brief, unexpected);
+    assert.doesNotMatch(agent.brief, /--force|undefined|\[object|skills@|許可を求めずに/);
+  });
+}
+
+for (const returned of [mergedReply, waitReply]) {
+  test(`プラグイン: ${returned.outcome} と返しても、返事の前にマージされていたら知らせる`, async () => {
+    const { card } = await importOne("cc-safety-net", { returned });
+    assert.match(card.title, /オーナーの返事の前に、AI がマージした/);
+    assert.equal(rows.has("skill-update/cc-safety-net/month"), false);
+  });
+}
+
+for (const [title, setup, problem, reason] of [
+  ["一覧と Mac の中身が合う", {}],
+  ["Mac に入っていない", {}, "x", /入っているプラグインの検査/],
+  ["一覧の commit が違う", { ours: 0 }, "", /marketplace\.json の commit が、取り込んだ版と違う/],
+  ["取ってくる先も変えた", { touched: true }, "", /marketplace\.json のほかの項目/],
+  ["スクリプトにも触っている", { files: [PLUGINS_FILE, "scripts/sync-plugins-for-home.sh"] }, "", /ほかのファイル/],
+]) {
+  test(`プラグイン: 返事のあとでマージされ、${title} → ${reason ? "知らせて止めたまま" : "返事待ちを終える"}`, async (context) => {
+    context.after(() => breakPlugins(""));
+    const { files = FILES_OF["cc-safety-net"], ...rest } = setup;
+    setOne("cc-safety-net", { releases: GUARD, ours: 1, github: { pull: MERGED.pull, files }, ...rest });
+    const row = { tag: "v2.12.7", commit: addedCommits["v2.12.7"], pr: 7 };
+    rows.set("skill-update/cc-safety-net/hold", row);
+    breakPlugins(problem ?? "");
+    const { agent } = await checkSkills();
+    assert.deepEqual(rows.get("skill-update/cc-safety-net/hold"), reason ? row : undefined);
+    if (reason) assert.match(agent.brief, reason);
+    else assert.equal(agent, undefined);
+    assert.deepEqual(startedRuns, []);
+  });
+}
+
+test("プラグインの一覧と、取り込みの対象がそろっている", () => {
+  const { plugins } = JSON.parse(readFileSync(join(SOURCE_ROOT, PLUGINS_FILE), "utf8"));
+  assert.deepEqual(plugins.map(({ name }) => name), PLUGINS);
+  for (const { name, source } of plugins) {
+    assert.equal(source.url, `https://github.com/${REPO_OF[name]}.git`);
+    assert.equal(source.path, name === "t3-pstack" ? "plugins/pstack" : undefined);
+    assert.match(source.sha, /^[0-9a-f]{40}$/);
+  }
 });

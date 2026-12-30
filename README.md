@@ -89,6 +89,41 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 - 「検査スクリプトが古い、または編集中」と出たとき: `git -C ~/projects/ai diff origin/main -- scripts/sync-global-skills-for-home.sh` で差分を確かめてから `pull --ff-only` する
 - 止めるとき: 未完了の実行を `t3 workflow cancel <run>` で止め、`~/.t3/workflows/skill-drift-check.ts` を消す
 
+## プラグインを決めた版だけ入れる
+
+全部の会話で自動で動くプラグインは、点検した commit だけを入れる。使う commit は [plugins/marketplace.json](plugins/marketplace.json) に書く。
+
+| プラグイン | 使う所 | 版の決め方 |
+| --- | --- | --- |
+| `cc-safety-net`（危険なコマンドの見張り） | Claude Code・Antigravity | `plugins/marketplace.json` の `sha` |
+| `t3-pstack` | 同上 | 同上 |
+| `agy-fast` | Antigravity | `0.3.4` のまま更新しない。中身の指紋を `scripts/sync-plugins-for-home.sh` に書く |
+
+main にマージしたあと、この Mac で次を実行する:
+
+```sh
+scripts/sync-plugins-for-home.sh
+```
+
+- 本家を取ってきて Antigravity 用にフックの設定を直し、見張りに見本のコマンドを渡す。`ls` が通り、`git reset --hard`・`.git` の消去・壊れた入力が止まることを確かめてから、Claude Code・Antigravity の順に入れ替える。見本のとおりに動かなければ、何も入れ替えない
+- `--check` は、入っている中身・設定・見本を確かめるだけ。`--try <commit>` は、マージ前の一覧を入れずに試す。`--from <commit>` は、その commit の一覧に戻す
+- 途中で止まったら、もう一度実行する
+- Claude Code は次に始める会話から、Antigravity は動いている会話でもすぐに新しい版になる
+
+スクリプトが変えない、手で 1 回だけ入れる設定（`--check` が確かめる）:
+
+- `~/.claude/settings.json` の `env` に `"CC_SAFETY_NET_BLOCK_ON_HOOK_FAILURE": "1"`。`cc-safety-net` 2.10.0 から、見張りが自分の失敗で判定できないときの既定が「通す」になった。それを「止める」に戻す
+- `~/.gemini/cache/agy-fast/config.json` に `{"autoUpdate":"off"}`
+- `cc-safety-net` と `t3-pstack` を、本家の配布元（`@cc-marketplace`・`@t3-pstack`）から入れたままにしない。同じプラグインが 2 つあると、片方のフックしか動かない
+
+見張りの不具合で AI の道具が全部止まったら、ターミナルで `~/projects/ai/scripts/sync-plugins-for-home.sh --from <前の commit>` を実行して戻す。
+
+テスト（macOS だけ。使い捨てのホームで動かす）:
+
+```sh
+mise run test-sync-plugins
+```
+
 ## 定期の用事を T3 workflow で動かす
 
 [scripts/t3-workflows/routines.ts](scripts/t3-workflows/routines.ts) に、決まった時刻に動く用事をまとめている。確認はコードだけで行い、要るときだけ AI を起動する。
@@ -101,8 +136,8 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `dependency-check` | 毎日 8:00 | `my-assistants` と `coding-ai` の Dependabot の通知と PR を番号だけ調べ、見るものがあれば `dependency-fix` を始める |
 | `dependency-fix` | 上から | 作業用モデルの AI が、確認・修正・マージ・報告まで進める |
 | `mem0-upstream-check` | 毎週月曜 9:00 | Mem0 の公式更新を調べ、候補があるときだけ作業用モデルの AI が影響を調べて `[判断]` を上げる |
-| `skill-update-check` | 毎週水曜 10:00 | 借りた指示書（下の表）を本家と見比べ、取り込める版があれば `skill-update-import` を始める |
-| `skill-update-import` | 上から | 作業用モデルの AI が、本家のまま写した PR をレビュー・監査・マージ・配布・報告まで進める。最後にコードが、入った中身が本家と同じかを確かめる |
+| `skill-update-check` | 毎週水曜 10:00 | 借りた指示書とプラグイン（下の表）を本家と見比べ、取り込める版があれば `skill-update-import` を始める。入っているプラグインと、`agy-fast` の脆弱性の情報も確かめる |
+| `skill-update-import` | 上から | 作業用モデルの AI が、本家のまま写した PR をレビュー・監査・マージ・配布・報告まで進める。プラグインは、マージの前に必ず聞く。最後にコードが、入った中身が本家と同じかを確かめる |
 
 - 期日のある用事の登録と、AI の報告の決まりは、`kf-g-command-do-t3-orchestrator` の `references/unattended-report.md` にある
 - 期日の用事に返事がなくても催促しない。知らせて 14 日たったものは、`due-task-check` の結果の `unanswered` に出る
@@ -111,6 +146,8 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 - 失敗は、軽いモデルの AI が担当へ知らせる。送れなければ Workflows 画面に質問を出す。同じ失敗は 7 日に 1 回だけ知らせる
 - 借りた指示書は手で写さない。公開か、初めて見た日から 7 日以上たった版だけを取り込む。本家のリリースのタグを版とみなし、リリースのない `skill-creator` だけは、フォルダを変えた commit を版とみなす（名前は `v0.0.<本流の最初から何番目か>`。初回も見つけた日から待つ）。`gh-stack` は、この Mac の `gh stack` コマンドの版までしか上げない（コマンドは更新しない）
 - 取り込みは、レビューと監査に通れば聞かずに進む。新しいプログラムや通信が増えたなど、更新の性質が変わった目印（`routines.ts` の `MARKS`）が 1 つでもあれば、新しい版を動かす前に `[判断]` で聞く
+- プラグインは、点検に通っても毎回 `[判断]` で聞く。聞くのは 1 つにつき月に 1 回まで。見比べは毎週する。途中で失敗して聞くところまで進まなければ、次の週にやり直す
+- `cc-safety-net` は、本家がタグのソースから作って `plugin` ブランチに出した配布物を使う。commit の題と `Source:` の行でタグと結び付け、決められなければ取り込まずに知らせる
 
 見ている借りた指示書（定義は `routines.ts` の `BORROWED` と `PLACES`）:
 
@@ -121,6 +158,8 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `obsidian-skills`（4 つで 1 件） | `obsidianmd/obsidian-skills` | `my-assistants` の `.claude/skills/` | `my-assistants` の `skills-lock.json` | なし。知らせは `my-assistants` の担当へ |
 | `diagram-design` | `cathrynlavery/diagram-design` | `.agents/on-demand-skills/` | `.agents/on-demand-skills/sources.json` | `~/projects/ai` を `pull --ff-only` |
 | `skill-creator` | `anthropics/skills` | 同上 | 同上 | 同上 |
+| `t3-pstack` | `chhoumann/t3-pstack` | 写さない（commit だけを書く） | `plugins/marketplace.json` | `~/projects/ai` を `pull --ff-only` し、`scripts/sync-plugins-for-home.sh` で入れる |
+| `cc-safety-net` | `kenryu42/cc-safety-net` | 同上 | 同上 | 同上 |
 
 台帳は T3 の `store` にある。
 
@@ -131,6 +170,7 @@ t3 workflow start skill-drift-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m
 | `mem0-upstream/reported` | 報告済みの Mem0 の候補の commit |
 | `skill-update/<名前>/seen` | 借りた指示書の、見た版・commit・初めて見た日 |
 | `skill-update/<名前>/hold` | 止めている版。その版以下は取り込まない |
+| `skill-update/<名前>/month` | プラグインで、最後に聞いた月（`2027-01` の形）。消すと、その月にもう一度聞く |
 | `routine-alert/`・`routine-failure/` | 失敗を最後に知らせた日と、続けて失敗した回数 |
 
 置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ）:
@@ -150,6 +190,8 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 
 - 1 つだけ止める: `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"*"}'`。再開するときは、この行を消す
 - 取り込んだ版を戻す: **先に** `t3 workflow store set "skill-update/<名前>/hold" '{"tag":"v1.2.3"}'` で、その版を書く（`obsidian-skills` は `1.2.3` の形。もっと新しい版か `*` の行があれば書き換えない）。そのあと取り込みの PR を revert し、上の表の「入れたあと」をする。先に書かないと、次の水曜にまた入る
+- プラグインをすぐ戻すときは、先に `scripts/sync-plugins-for-home.sh --from <前の commit>` を実行し、そのあと上の手順で `hold` と revert をする
+- 「入っているプラグインの検査」と出た: `scripts/sync-plugins-for-home.sh --check` の `NG:` を見る。入れ直すなら `--check` を外して実行する
 - 「中身が、本家と違う」「ほかのファイルにも触っている」と出た: PR と main を調べて直す。`hold` の行があれば、直すか消すまで、その指示書は取り込まれない
 - 「この Mac の ~/projects/ai に入っていない」と出た: `~/projects/ai` を `main` に戻し、変更を片付けてから `pull --ff-only` する。`hold` の行がなければ、次の週には知らせない
 - 「台帳（seen）の形が違う」と出た: 行を消すと待つ日数を公開日から数え直すので、中身を直す
