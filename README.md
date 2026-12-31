@@ -225,7 +225,7 @@ T3 workflow の `quota-resume`（正本: [scripts/t3-workflows/quota-resume.ts](
 | `quota-resume/thread/<threadId>`・`quota-resume/retry/<threadId>` | 切り替え・再実行の履歴（7 日で消える） |
 | `quota-resume/alert/`・`quota-resume/detect-failures` | 質問カードの 7 日抑止と、検知の連続失敗回数 |
 
-置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ。配置しただけでは `quota-resume/retry-mode` が未設定のため一時エラーの再実行は動かない）:
+置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ。配置しただけでは `quota-resume/retry-mode` が未設定のため一時エラーの再実行は動かない。`cp` の前に、`t3 workflow list` で `quota-resume` の未完了の実行がないことを確かめる。戻すときも同じ）:
 
 ```sh
 git -C ~/projects/ai pull --ff-only
@@ -233,16 +233,16 @@ mkdir -p ~/.t3/workflows
 cp ~/projects/ai/scripts/t3-workflows/quota-resume.ts ~/.t3/workflows/
 ```
 
-一時エラー再実行の止め入れ（`on`: 送信、`record`: 記録だけ、`off`: 停止）:
+一時エラー再実行の止め入れ。値は JSON の文字列で渡す（`'"on"'`: 送信、`'"record"'`: 記録だけ、`'"off"'`: 停止）:
 
 ```sh
-t3 workflow store set quota-resume/retry-mode on|record|off
+t3 workflow store set quota-resume/retry-mode '"on"'
 ```
 
 戻し方:
 
-- 一時エラーの再実行だけ止める: `t3 workflow store set quota-resume/retry-mode off`（workflow 全体を止めるなら `t3 workflow store set quota-resume/mode off`）
-- 前の版へ戻す: 先に `t3 workflow store set quota-resume/retry-mode off` で止め、1 つ前の commit の `scripts/t3-workflows/quota-resume.ts` を `~/.t3/workflows/quota-resume.ts` へ `cp` し直す
+- 一時エラーの再実行だけ止める: `t3 workflow store set quota-resume/retry-mode '"off"'`（workflow 全体を止めるなら `t3 workflow store set quota-resume/mode '"off"'`）
+- 前の版へ戻す: 先に `t3 workflow store set quota-resume/retry-mode '"off"'` で止め、1 つ前の commit の `scripts/t3-workflows/quota-resume.ts` を `~/.t3/workflows/quota-resume.ts` へ `cp` し直す
 
 ## サブエージェント 設定の sync 方法
 
