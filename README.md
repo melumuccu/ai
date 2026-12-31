@@ -207,6 +207,43 @@ t3 workflow start dependency-check --input "{\"scheduledAt\":\"$(date -u +%Y-%m-
 1. 借りた指示書の `skill-update/` の行も消す（`t3 workflow store list skill-update/`）。止めている版（`hold`）を残したいときは、その行だけ残す
 1. Dependabot と Mem0 の確認を予定タスクに戻す。期日のある用事の決まりも、予定タスクを使う形へ戻す
 
+## 止まった作業スレッドを自動で再開する
+
+T3 workflow の `quota-resume`（正本: [scripts/t3-workflows/quota-resume.ts](scripts/t3-workflows/quota-resume.ts)）が 15 分ごとに動く。AI が立てた未完了の作業スレッドのうち、エラーで止まって 15 分以上たったものを検知し、固定の文を送って続きを始めさせる。
+
+- 利用枠切れ（`usage_limit`）: 枠のリセットまで 15 分超あるとき、承認済み定額枠内の使える別モデル（残り 20% 超）へ切り替えて再開文を送る。同じスレッドは 24 時間で 2 回まで
+- 一時エラー（`provider_error`・`transport_error`）: 更新から 15 分以上 6 時間以内のとき、モデルを変えずに同じモデルへ再実行文を送る。同じスレッドは 24 時間で 2 回まで
+- 1 回の実行で送るのは、切り替えを先に処理して合わせて 3 本まで。送れた失敗（`latestRunId`）へは二度送らない。再実行は、送信に失敗しても同じ失敗へ送り直さない（切り替えは 3 回まで送り直す）。上限超過・送信失敗・検知の 3 回連続失敗は `quota-resume-alert` が Workflows 画面に質問カードを出す（同じ理由・スレッドは 7 日に 1 回まで）
+
+設定と台帳は T3 の `store` に置く。
+
+| キー | 中身 |
+| --- | --- |
+| `quota-resume/mode` | 全体の動作（`on`・`record`・`off`。未設定は `off` 扱い） |
+| `quota-resume/targets` | 見る repo 名（`~/projects/<名前>`）と、除外するオーケストレーターの `threadId` の対応 |
+| `quota-resume/retry-mode` | 一時エラー再実行の動作（`on`・`record`・`off`。未設定は `off` 扱い。`mode` が `off` なら動かず、片方が `record` なら記録だけ） |
+| `quota-resume/thread/<threadId>`・`quota-resume/retry/<threadId>` | 切り替え・再実行の履歴（7 日で消える） |
+| `quota-resume/alert/`・`quota-resume/detect-failures` | 質問カードの 7 日抑止と、検知の連続失敗回数 |
+
+置く・更新する（symlink にしない。`version` の扱いは `skill-drift-check` と同じ。配置しただけでは `quota-resume/retry-mode` が未設定のため一時エラーの再実行は動かない）:
+
+```sh
+git -C ~/projects/ai pull --ff-only
+mkdir -p ~/.t3/workflows
+cp ~/projects/ai/scripts/t3-workflows/quota-resume.ts ~/.t3/workflows/
+```
+
+一時エラー再実行の止め入れ（`on`: 送信、`record`: 記録だけ、`off`: 停止）:
+
+```sh
+t3 workflow store set quota-resume/retry-mode on|record|off
+```
+
+戻し方:
+
+- 一時エラーの再実行だけ止める: `t3 workflow store set quota-resume/retry-mode off`（workflow 全体を止めるなら `t3 workflow store set quota-resume/mode off`）
+- 前の版へ戻す: 先に `t3 workflow store set quota-resume/retry-mode off` で止め、1 つ前の commit の `scripts/t3-workflows/quota-resume.ts` を `~/.t3/workflows/quota-resume.ts` へ `cp` し直す
+
 ## サブエージェント 設定の sync 方法
 
 ### Cursor
