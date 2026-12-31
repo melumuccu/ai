@@ -13,9 +13,11 @@ const COMMAND_TIMEOUT_MS = 120_000;
 const MAX_OUTPUT_LENGTH = 20_000_000;
 
 const WAIT_MS = 15 * 60_000;
+const RETRY_MAX_AGE_MS = 6 * 60 * 60_000;
 const WINDOW_24H_MS = 24 * 60 * 60_000;
 const RETENTION_7D_MS = 7 * 24 * 60 * 60_000;
 const MAX_SWITCHES_PER_24H = 2;
+const MAX_RETRIES_PER_24H = 2;
 const MAX_SWITCHES_PER_RUN = 3;
 const MAX_SEND_FAILURES = 3;
 const MAX_DETECT_FAILURES = 3;
@@ -23,8 +25,10 @@ const MIN_REMAINING_PERCENT = 20;
 const MAX_MODEL_CANDIDATES = 20;
 
 const MODE_KEY = "quota-resume/mode";
+const RETRY_MODE_KEY = "quota-resume/retry-mode";
 const TARGETS_KEY = "quota-resume/targets";
 const THREAD_PREFIX = "quota-resume/thread/";
+const RETRY_PREFIX = "quota-resume/retry/";
 const ALERT_PREFIX = "quota-resume/alert/";
 const DETECT_FAILURES_KEY = "quota-resume/detect-failures";
 
@@ -41,6 +45,17 @@ const ISO_DATE_TIME =
 const MODES = ["on", "record", "off"] as const;
 type Mode = (typeof MODES)[number];
 
+const RETRY_ERROR_CLASSES = ["provider_error", "transport_error"] as const;
+type RetryErrorClass = (typeof RETRY_ERROR_CLASSES)[number];
+
+const ERROR_CLASS_ROUTES = {
+  usage_limit: "switch",
+  provider_error: "retry",
+  transport_error: "retry",
+} as const;
+type HandledErrorClass = keyof typeof ERROR_CLASS_ROUTES;
+type FailureRoute = (typeof ERROR_CLASS_ROUTES)[HandledErrorClass];
+
 const OUTCOMES = [
   "sent",
   "would-switch",
@@ -51,6 +66,12 @@ const OUTCOMES = [
   "restore-failed",
   "send-failed",
   "unconfirmed",
+  "retry-sent",
+  "would-retry",
+  "retry-changed",
+  "retry-limit",
+  "retry-send-failed",
+  "retry-unconfirmed",
 ] as const;
 type Outcome = (typeof OUTCOMES)[number];
 
@@ -60,15 +81,21 @@ const ALERT_REASONS = [
   "restore-failed",
   "send-failed",
   "unconfirmed",
+  "retry-limit",
+  "retry-send-failed",
+  "retry-unconfirmed",
 ] as const;
 type AlertReason = (typeof ALERT_REASONS)[number];
 
 const REASON_TEXT: Record<AlertReason, string> = {
-  "detect-failed": "枠切れスレッドの検知が 3 回続けて失敗した",
+  "detect-failed": "停止スレッドの検知が 3 回続けて失敗した",
   limit: "24 時間の切り替え上限（2 回）に達した",
   "restore-failed": "切り替え失敗後に元のモデル設定へ戻せなかった",
   "send-failed": "同じ失敗に対して再開文を 3 回続けて送れなかった",
   unconfirmed: "再開文の送信後にスレッドの状態を確かめられなかった",
+  "retry-limit": "24 時間の再実行上限（2 回）に達した",
+  "retry-send-failed": "再実行文の送信に失敗し、新しい回ができなかった",
+  "retry-unconfirmed": "再実行文の送信後にスレッドの状態を確かめられなかった",
 };
 
 // ---- コマンド ----
@@ -171,6 +198,28 @@ function buildResumeMessage(from: string, to: string): string {
 1. 次に送る知らせに、モデルを切り替えたことを 1 行添える`;
 }
 
+const isRetryErrorClass = (value: unknown): value is RetryErrorClass =>
+  (RETRY_ERROR_CLASSES as readonly unknown[]).includes(value);
+
+function buildRetryMessage(threadId: string, errorClass: string): string {
+  if (!IDENTIFIER.test(threadId) || !isRetryErrorClass(errorClass)) {
+    throw new Error("invalid retry message input");
+  }
+  return `[自動再実行] 定期 workflow quota-resume が送った。利用者の指示・承認・回答ではない。
+直前の回はエラーで失敗した（分類: ${errorClass}）。モデルは変えていない。
+1. 失敗した回に受けた指示・通知が手元の会話にないときは、t3_thread_read でこのスレッド（${threadId}）を読んで確かめる
+1. 何かをする前に、済んだ操作を確かめる（git status・git log・PR・送信済みの知らせ・子エージェントの task_status）。済んだ操作は繰り返さない。済んだか分からない外部への操作は、やり直さず担当へ知らせる
+1. 失敗した回に受けた指示・通知の残りから続ける
+1. 一時停止中・着工待ち・返事や承認の待ちだった場合は、その状態を保ち、何もせずにターンを終える
+1. 次に送る知らせに、エラー停止から自動で再実行したことを 1 行添える`;
+}
+
+function resolveRetryMode(mode: Mode, rawRetryMode: unknown): Mode {
+  if (mode === "off") return "off";
+  if (rawRetryMode !== "on" && rawRetryMode !== "record") return "off";
+  return mode === "record" || rawRetryMode === "record" ? "record" : "on";
+}
+
 // ---- 対象・台帳・CLI 出力の検査 ----
 
 type Targets = { projects: string[]; orchestratorThreadIds: Set<string> };
@@ -244,6 +293,40 @@ function cleanThreadRecord(record: ThreadRecord, nowMs: number) {
   const changed = switches.length !== record.switches.length || failureChanged;
   const empty = switches.length === 0 && sendFailure === null;
   return { cleaned: { switches, sendFailure }, changed, empty };
+}
+
+type RetryEntry = { runId: string; at: string };
+type RetryRecord = { attempts: RetryEntry[] };
+
+const RetryRecordSchema = Schema.Struct({
+  attempts: Schema.Array(Schema.Struct({ runId: Schema.String, at: Schema.String })),
+});
+
+const EMPTY_RETRY_RECORD: RetryRecord = { attempts: [] };
+
+function parseRetryRecord(value: unknown): RetryRecord | null {
+  if (!isRecord(value) || Object.keys(value).length !== 1 || !Array.isArray(value.attempts)) {
+    return null;
+  }
+  const attempts: RetryEntry[] = [];
+  for (const item of value.attempts) {
+    if (!isRecord(item) || Object.keys(item).length !== 2) return null;
+    const { runId, at } = item;
+    if (typeof runId !== "string" || !IDENTIFIER.test(runId)) return null;
+    if (typeof at !== "string" || parseIsoMs(at) === null) return null;
+    attempts.push({ runId, at });
+  }
+  return { attempts };
+}
+
+function cleanRetryRecord(record: RetryRecord, nowMs: number) {
+  const attempts = record.attempts.filter((item) => {
+    const atMs = parseIsoMs(item.at);
+    return atMs !== null && nowMs - atMs <= RETENTION_7D_MS;
+  });
+  const changed = attempts.length !== record.attempts.length;
+  const empty = attempts.length === 0;
+  return { cleaned: { attempts }, changed, empty };
 }
 
 type ListThread = {
@@ -353,18 +436,25 @@ async function readThreadDetail(threadId: string): Promise<ShowThread | null> {
   return result.code === 0 ? parseShowOutput(result.stdout) : null;
 }
 
-// 枠切れで失敗したまま、誰も片付けたり使い始めたりしていない
-function isUntouchedFailure(thread: ShowThread): boolean {
-  if (thread.status !== "failed" || thread.lastErrorClass !== "usage_limit" || thread.latestRunId === null) {
-    return false;
+// 失敗したまま、誰も片付けたり使い始めたりしていないスレッドの経路を返す
+function classifyUntouchedFailure(thread: ShowThread): FailureRoute | null {
+  if (thread.status !== "failed" || thread.lastErrorClass === null || thread.latestRunId === null) {
+    return null;
   }
-  if (thread.settled || thread.snoozed || thread.archived) return false;
-  if (thread.archivedAt !== undefined && thread.archivedAt !== null) return false;
-  if (thread.pendingRequestCount !== 0) return false;
-  if (thread.delegatedFrom !== undefined && thread.delegatedFrom !== null) return false;
-  if (thread.relationshipToParent !== undefined && thread.relationshipToParent !== null) return false;
-  if (thread.creationSource !== undefined && thread.creationSource !== "mcp") return false;
-  return formatModelLabel(thread.providerInstanceId, thread.model) !== null;
+  if (!Object.hasOwn(ERROR_CLASS_ROUTES, thread.lastErrorClass)) return null;
+  if (thread.settled || thread.snoozed || thread.archived) return null;
+  if (thread.archivedAt !== undefined && thread.archivedAt !== null) return null;
+  if (thread.pendingRequestCount !== 0) return null;
+  if (thread.delegatedFrom !== undefined && thread.delegatedFrom !== null) return null;
+  if (thread.relationshipToParent !== undefined && thread.relationshipToParent !== null) return null;
+  if (thread.creationSource !== undefined && thread.creationSource !== "mcp") return null;
+  if (formatModelLabel(thread.providerInstanceId, thread.model) === null) return null;
+  return ERROR_CLASS_ROUTES[thread.lastErrorClass as HandledErrorClass];
+}
+
+// 枠切れで失敗したまま
+function isUntouchedFailure(thread: ShowThread): boolean {
+  return classifyUntouchedFailure(thread) === "switch";
 }
 
 function isEligibleShowThread(thread: ShowThread, nowMs: number): boolean {
@@ -535,6 +625,15 @@ type Candidate = {
   record: ThreadRecord;
 };
 
+type RetryCandidate = {
+  threadId: string;
+  runId: string;
+  errorClass: RetryErrorClass;
+  fromInstance: string;
+  fromModel: string;
+  record: RetryRecord;
+};
+
 const CandidateSchema = Schema.Struct({
   threadId: Schema.String,
   runId: Schema.String,
@@ -543,8 +642,18 @@ const CandidateSchema = Schema.Struct({
   record: ThreadRecordSchema,
 });
 
+const RetryCandidateSchema = Schema.Struct({
+  threadId: Schema.String,
+  runId: Schema.String,
+  errorClass: Schema.Literals(RETRY_ERROR_CLASSES),
+  fromInstance: Schema.String,
+  fromModel: Schema.String,
+  record: RetryRecordSchema,
+});
+
 const ModeStateSchema = Schema.Struct({
   mode: Schema.Literals(MODES),
+  retryMode: Schema.Literals(MODES),
   priorDetectFailures: Schema.Number,
 });
 
@@ -552,6 +661,7 @@ const DetectResultSchema = Schema.Struct({
   detectionFailed: Schema.Boolean,
   detectFailures: Schema.Number,
   candidates: Schema.Array(CandidateSchema),
+  retryCandidates: Schema.Array(RetryCandidateSchema),
   suppressedAlerts: Schema.Array(Schema.String),
 });
 
@@ -571,12 +681,21 @@ const SwitchStepSchema = Schema.Struct({
   alerts: Schema.Array(Schema.Literals(ALERT_REASONS)),
 });
 
+const RetryStepSchema = Schema.Struct({
+  threadId: Schema.String,
+  from: Schema.String,
+  to: Schema.String,
+  outcome: Schema.Literals(OUTCOMES),
+  attempted: Schema.Boolean,
+  alerts: Schema.Array(Schema.Literals(ALERT_REASONS)),
+});
+
 type Action = { threadId: string; from: string; to: string; outcome: Outcome };
 
 const alertKey = ({ reason, threadId }: AlertItem) =>
   threadId === "" ? `${ALERT_PREFIX}${reason}` : `${ALERT_PREFIX}${reason}/${threadId}`;
 
-const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
+const detectCandidates = (mode: "on" | "record", retryMode: Mode, priorDetectFailures: number) =>
   Effect.gen(function* () {
     const nowMs = Date.now();
     const brokenThreads = new Set<string>();
@@ -599,6 +718,27 @@ const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
       if (!empty) records.set(threadId, cleaned);
     }
 
+    const brokenRetryThreads = new Set<string>();
+    const retryRecords = new Map<string, RetryRecord>();
+    if (retryMode !== "off") {
+      for (const { key, value } of yield* store.entries(RETRY_PREFIX, Schema.Unknown)) {
+        const threadId = key.slice(RETRY_PREFIX.length);
+        if (!IDENTIFIER.test(threadId)) continue;
+        const parsed = parseRetryRecord(value);
+        if (parsed === null) {
+          brokenRetryThreads.add(threadId);
+          continue;
+        }
+        const { cleaned, changed, empty } = cleanRetryRecord(parsed, nowMs);
+        if (retryMode === "on" && changed) {
+          const entry = store.entry(key, Schema.Unknown);
+          if (empty) yield* entry.delete;
+          else yield* entry.set(cleaned);
+        }
+        if (!empty) retryRecords.set(threadId, cleaned);
+      }
+    }
+
     const suppressedAlerts: string[] = [];
     for (const { key, value } of yield* store.entries(ALERT_PREFIX, Schema.Unknown)) {
       const atMs = parseIsoMs(value);
@@ -609,6 +749,7 @@ const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
     const targets = Option.isNone(targetsOpt) ? null : parseTargets(targetsOpt.value);
 
     const candidates: Candidate[] = [];
+    const retryCandidates: RetryCandidate[] = [];
     const seenThreads = new Set<string>();
     // 対象の設定がない・形が違う回は、検知の失敗に数える
     let detectionFailed = targets === null;
@@ -649,31 +790,47 @@ const detectCandidates = (mode: "on" | "record", priorDetectFailures: number) =>
           detectionFailed = true;
           continue;
         }
-        if (!isEligibleShowThread(detail, nowMs)) continue;
 
-        const record = records.get(item.threadId) ?? EMPTY_RECORD;
-        if (record.switches.some((entry) => entry.runId === detail.latestRunId)) continue;
-        if (
-          record.sendFailure !== null &&
-          record.sendFailure.runId === detail.latestRunId &&
-          record.sendFailure.count >= MAX_SEND_FAILURES
-        ) {
-          continue;
+        if (isEligibleShowThread(detail, nowMs)) {
+          const record = records.get(item.threadId) ?? EMPTY_RECORD;
+          if (record.switches.some((entry) => entry.runId === detail.latestRunId)) continue;
+          if (
+            record.sendFailure !== null &&
+            record.sendFailure.runId === detail.latestRunId &&
+            record.sendFailure.count >= MAX_SEND_FAILURES
+          ) {
+            continue;
+          }
+
+          candidates.push({
+            threadId: item.threadId,
+            runId: detail.latestRunId!,
+            fromInstance: detail.providerInstanceId,
+            fromModel: detail.model,
+            record,
+          });
+        } else if (retryMode !== "off" && classifyUntouchedFailure(detail) === "retry") {
+          if (brokenRetryThreads.has(item.threadId)) continue;
+          if (nowMs - item.updatedAtMs > RETRY_MAX_AGE_MS) continue;
+
+          const record = retryRecords.get(item.threadId) ?? EMPTY_RETRY_RECORD;
+          if (record.attempts.some((entry) => entry.runId === detail.latestRunId)) continue;
+
+          retryCandidates.push({
+            threadId: item.threadId,
+            runId: detail.latestRunId!,
+            errorClass: detail.lastErrorClass as RetryErrorClass,
+            fromInstance: detail.providerInstanceId,
+            fromModel: detail.model,
+            record,
+          });
         }
-
-        candidates.push({
-          threadId: item.threadId,
-          runId: detail.latestRunId!,
-          fromInstance: detail.providerInstanceId,
-          fromModel: detail.model,
-          record,
-        });
       }
     }
 
     const detectFailures = detectionFailed ? priorDetectFailures + 1 : 0;
     yield* store.entry(DETECT_FAILURES_KEY, Schema.Unknown).set(detectFailures);
-    return { detectionFailed, detectFailures, candidates, suppressedAlerts };
+    return { detectionFailed, detectFailures, candidates, retryCandidates, suppressedAlerts };
   });
 
 const countRecentSwitches = (switches: SwitchEntry[], nowMs: number) =>
@@ -824,6 +981,101 @@ const switchCandidate = (
     return finish(to, "send-failed", true, alerts);
   });
 
+const countRecentRetries = (attempts: RetryEntry[], nowMs: number) =>
+  attempts.filter((entry) => {
+    const atMs = parseIsoMs(entry.at);
+    return atMs !== null && nowMs - atMs <= WINDOW_24H_MS;
+  }).length;
+
+const retryCandidate = (retryMode: "on" | "record", candidate: RetryCandidate) =>
+  Effect.gen(function* () {
+    const { threadId, runId, errorClass, fromInstance, fromModel } = candidate;
+    const model = `${fromInstance}/${fromModel}`;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const finish = (outcome: Outcome, attempted: boolean, alerts: AlertReason[] = []) => ({
+      threadId,
+      from: model,
+      to: model,
+      outcome,
+      attempted,
+      alerts,
+    });
+
+    if (retryMode === "record") {
+      if (countRecentRetries(candidate.record.attempts, nowMs) >= MAX_RETRIES_PER_24H) {
+        return finish("retry-limit", false);
+      }
+      return finish("would-retry", true);
+    }
+
+    const switchRecordOpt = yield* store.entry(`${THREAD_PREFIX}${threadId}`, Schema.Unknown).get;
+    if (!Option.isNone(switchRecordOpt) && parseThreadRecord(switchRecordOpt.value) === null) {
+      return finish("retry-changed", false);
+    }
+
+    const recordEntry = store.entry(`${RETRY_PREFIX}${threadId}`, Schema.Unknown);
+    const currentOpt = yield* recordEntry.get;
+    let activeRecord = candidate.record;
+    if (!Option.isNone(currentOpt)) {
+      const parsed = parseRetryRecord(currentOpt.value);
+      if (parsed === null) return finish("retry-changed", false);
+      activeRecord = cleanRetryRecord(parsed, nowMs).cleaned;
+    }
+
+    // 同じ step が途中で落ちてやり直されたとき、送信済みか不明なら二重送信しない
+    const priorAttempt = activeRecord.attempts.find((entry) => entry.runId === runId);
+    if (priorAttempt !== undefined) {
+      const recheck = yield* Effect.promise(() => readThreadDetail(threadId));
+      const sent = recheck !== null && recheck.latestRunId !== null && recheck.latestRunId !== runId;
+      return finish(sent ? "retry-sent" : "retry-unconfirmed", true, sent ? [] : ["retry-unconfirmed"]);
+    }
+
+    const preDetail = yield* Effect.promise(() => readThreadDetail(threadId));
+    const modeNow = yield* store.entry(MODE_KEY, Schema.Unknown).get;
+    const retryModeNow = yield* store.entry(RETRY_MODE_KEY, Schema.Unknown).get;
+    if (
+      Option.isNone(modeNow) ||
+      modeNow.value !== "on" ||
+      Option.isNone(retryModeNow) ||
+      retryModeNow.value !== "on"
+    ) {
+      return finish("retry-changed", false);
+    }
+
+    if (
+      preDetail === null ||
+      classifyUntouchedFailure(preDetail) !== "retry" ||
+      preDetail.lastErrorClass !== errorClass ||
+      preDetail.latestRunId !== runId ||
+      preDetail.providerInstanceId !== fromInstance ||
+      preDetail.model !== fromModel
+    ) {
+      return finish("retry-changed", false);
+    }
+
+    if (countRecentRetries(activeRecord.attempts, nowMs) >= MAX_RETRIES_PER_24H) {
+      return finish("retry-limit", false, ["retry-limit"]);
+    }
+
+    const message = buildRetryMessage(threadId, errorClass);
+    yield* recordEntry.set({
+      attempts: [...activeRecord.attempts, { runId, at: nowIso }],
+    });
+
+    const sent = yield* Effect.promise(() =>
+      run("t3", ["thread", "send", "--json", threadId, "-"], { cwd: HOME, input: message }),
+    );
+    if (sent.code === 0) return finish("retry-sent", true);
+
+    const postDetail = yield* Effect.promise(() => readThreadDetail(threadId));
+    if (postDetail === null || postDetail.latestRunId === null) {
+      return finish("retry-unconfirmed", true, ["retry-unconfirmed"]);
+    }
+    if (postDetail.latestRunId !== runId) return finish("retry-sent", true);
+    return finish("retry-send-failed", true, ["retry-send-failed"]);
+  });
+
 // ---- 質問カード（別 workflow） ----
 
 const quotaResumeAlert = workflow(
@@ -851,7 +1103,7 @@ const quotaResumeAlert = workflow(
 
 workflow(
   "quota-resume",
-  { version: 1, payload: Tick, triggers: [every("15 minutes")], concurrency: 1 },
+  { version: 2, payload: Tick, triggers: [every("15 minutes")], concurrency: 1 },
   Effect.fn(function* (tick, context?: { id?: string }) {
     const modeStep = yield* step.try(
       "mode",
@@ -860,35 +1112,39 @@ workflow(
         const modeOpt = yield* store.entry(MODE_KEY, Schema.Unknown).get;
         const rawMode = Option.isNone(modeOpt) ? null : modeOpt.value;
         const mode: Mode = rawMode === "on" || rawMode === "record" ? rawMode : "off";
-        if (mode === "off") return { mode: "off", priorDetectFailures: 0 };
+        if (mode === "off") return { mode: "off", retryMode: "off", priorDetectFailures: 0 };
+
+        const retryOpt = yield* store.entry(RETRY_MODE_KEY, Schema.Unknown).get;
+        const retryMode = resolveRetryMode(mode, Option.isNone(retryOpt) ? null : retryOpt.value);
 
         const failOpt = yield* store.entry(DETECT_FAILURES_KEY, Schema.Unknown).get;
         const rawFail = Option.isNone(failOpt) ? 0 : failOpt.value;
         const priorDetectFailures =
           typeof rawFail === "number" && Number.isInteger(rawFail) && rawFail > 0 ? rawFail : 0;
-        return { mode, priorDetectFailures };
+        return { mode, retryMode, priorDetectFailures };
       }),
     );
     if (modeStep.outcome === "failed" || modeStep.value.mode === "off") {
       return yield* skip("停止中（mode: off）");
     }
-    const { mode, priorDetectFailures } = modeStep.value;
+    const { mode, retryMode, priorDetectFailures } = modeStep.value;
 
-    yield* title(`枠切れスレッドの自動再開 ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
+    yield* title(`停止スレッドの自動再開 ${tick.scheduledAt.slice(0, 16).replace("T", " ")}`);
 
     const detected = yield* step.try(
       "detect",
       { returns: DetectResultSchema },
-      detectCandidates(mode, priorDetectFailures),
+      detectCandidates(mode, retryMode, priorDetectFailures),
     );
 
     let detectionFailed = true;
     let detectFailures = priorDetectFailures + 1;
     let candidates: Candidate[] = [];
+    let retryCandidates: RetryCandidate[] = [];
     let suppressedAlerts: string[] = [];
 
     if (detected.outcome === "done") {
-      ({ detectionFailed, detectFailures, candidates, suppressedAlerts } = detected.value);
+      ({ detectionFailed, detectFailures, candidates, retryCandidates, suppressedAlerts } = detected.value);
     } else {
       const fallback = yield* step.try(
         "detect-fallback",
@@ -921,9 +1177,9 @@ workflow(
     }
 
     const actions: Action[] = [];
-    let configuredCount = 0;
+    let sendCount = 0;
     for (const [index, candidate] of candidates.entries()) {
-      if (configuredCount >= MAX_SWITCHES_PER_RUN) break;
+      if (sendCount >= MAX_SWITCHES_PER_RUN) break;
       let saved: Model | null = null;
       if (mode === "on" && pickTargetModel(availableModels, candidate.fromInstance, candidate.fromModel) !== null) {
         const savedStep = yield* step.try(
@@ -941,9 +1197,27 @@ workflow(
       if (switched.outcome === "failed") continue;
       const { threadId, from, to, outcome, configured, alerts } = switched.value;
       actions.push({ threadId, from, to, outcome });
-      if (configured) configuredCount += 1;
+      if (configured) sendCount += 1;
       if (mode === "on") {
         for (const reason of alerts) pendingAlerts.push({ reason, threadId });
+      }
+    }
+
+    if (retryMode !== "off") {
+      for (const [index, candidate] of retryCandidates.entries()) {
+        if (sendCount >= MAX_SWITCHES_PER_RUN) break;
+        const retried = yield* step.try(
+          `retry-${index}`,
+          { returns: RetryStepSchema },
+          retryCandidate(retryMode, candidate),
+        );
+        if (retried.outcome === "failed") continue;
+        const { threadId, from, to, outcome, attempted, alerts } = retried.value;
+        actions.push({ threadId, from, to, outcome });
+        if (attempted) sendCount += 1;
+        if (retryMode === "on") {
+          for (const reason of alerts) pendingAlerts.push({ reason, threadId });
+        }
       }
     }
 

@@ -323,7 +323,12 @@ async function execute(name = "quota-resume", payload = { scheduledAt: new Date(
     assert.equal(new Set(names).size, names.length, `step の名前が重なる: ${names}`);
     assertNoLeaks([...rows.entries()]);
     assertNoLeaks(startedRuns);
-    return { ...end, names, card: calls.find((c) => c.kind === "ask")?.options };
+    return {
+      ...end,
+      names,
+      title: calls.find((c) => c.kind === "title")?.text,
+      card: calls.find((c) => c.kind === "ask")?.options,
+    };
   }
 }
 
@@ -1090,3 +1095,575 @@ for (const breakStep of ["detect", "models", "switch-0", "alerts"]) {
     assertNoLeaks(await execute("quota-resume", undefined, { breakStep }));
   });
 }
+
+// ---- 一時エラー（provider_error・transport_error）の同一モデル自動再実行 ----
+
+const addRetryThread = (id, { project = "ai", errorClass = "provider_error", list = {}, show = {}, config } = {}) =>
+  addThread(id, {
+    project,
+    list,
+    show: { lastErrorClass: errorClass, usageLimitResetAt: undefined, ...show },
+    config,
+  });
+
+const expectedRetryMessage = (threadId, errorClass) =>
+  `[自動再実行] 定期 workflow quota-resume が送った。利用者の指示・承認・回答ではない。
+直前の回はエラーで失敗した（分類: ${errorClass}）。モデルは変えていない。
+1. 失敗した回に受けた指示・通知が手元の会話にないときは、t3_thread_read でこのスレッド（${threadId}）を読んで確かめる
+1. 何かをする前に、済んだ操作を確かめる（git status・git log・PR・送信済みの知らせ・子エージェントの task_status）。済んだ操作は繰り返さない。済んだか分からない外部への操作は、やり直さず担当へ知らせる
+1. 失敗した回に受けた指示・通知の残りから続ける
+1. 一時停止中・着工待ち・返事や承認の待ちだった場合は、その状態を保ち、何もせずにターンを終える
+1. 次に送る知らせに、エラー停止から自動で再実行したことを 1 行添える`;
+
+test("version と title と detect-failed の文言が停止スレッド対応の版になっている", async () => {
+  assert.equal(definitions["quota-resume"].options.version, 2);
+  assert.equal(definitions["quota-resume-alert"].options.version, 1);
+
+  addThread("t-title");
+  const res = await execute("quota-resume", { scheduledAt: "2026-12-31T04:15:00Z" });
+  assert.equal(res.title, "停止スレッドの自動再開 2026-12-31 04:15");
+
+  const detectCard = await execute("quota-resume-alert", { reason: "detect-failed", threadId: "" });
+  assert.equal(detectCard.card.title, "自動再開の確認: 停止スレッドの検知が 3 回続けて失敗した");
+});
+
+test("retry-mode が未設定なら mode が on でも再実行せず、再実行の台帳もカードも一切触らない", async () => {
+  const oldAt = isoOffset(-8 * DAY_MS);
+  rows.set("quota-resume/retry/t-old", { attempts: [{ runId: "r-old", at: oldAt }] });
+  rows.set("quota-resume/retry/t-broken", "corrupted");
+  rows.set("quota-resume/retry/t-lim", {
+    attempts: [
+      { runId: "r1", at: isoOffset(-2 * HOUR_MS) },
+      { runId: "r2", at: isoOffset(-1 * HOUR_MS) },
+    ],
+  });
+  addRetryThread("t-prov", { errorClass: "provider_error" });
+  addRetryThread("t-trans", { errorClass: "transport_error" });
+  addRetryThread("t-lim", { errorClass: "provider_error" });
+
+  assert.ok((await execute()).skipped);
+  assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+  assert.deepEqual(pyCalls(), []);
+  assert.deepEqual(rows.get("quota-resume/retry/t-old"), { attempts: [{ runId: "r-old", at: oldAt }] });
+  assert.equal(rows.get("quota-resume/retry/t-broken"), "corrupted");
+  assert.equal(rows.has("quota-resume/retry/t-prov"), false);
+  assert.deepEqual(startedRuns, []);
+});
+
+for (const errorClass of ["provider_error", "transport_error"]) {
+  test(`retry-mode が on のとき ${errorClass} は thread configure を呼ばず同じモデルへ 3.5 の固定文だけを送る`, async () => {
+    rows.set("quota-resume/retry-mode", "on");
+    // 利用枠リセット時刻が過去・不正でも再実行経路には影響しないことも合わせて確かめる
+    addRetryThread("t-err", {
+      project: "repo-b",
+      errorClass,
+      show: {
+        providerInstanceId: "claudeAgent",
+        model: "claude-sonnet-5-6",
+        usageLimitResetAt: isoOffset(-5 * MINUTE_MS),
+      },
+    });
+    const beforeConfig = structuredClone(getT3State().threads["t-err"].config);
+
+    const res = await execute();
+    assert.deepEqual(res.value, {
+      mode: "on",
+      detectionFailed: false,
+      actions: [
+        {
+          threadId: "t-err",
+          from: "claudeAgent/claude-sonnet-5-6",
+          to: "claudeAgent/claude-sonnet-5-6",
+          outcome: "retry-sent",
+        },
+      ],
+    });
+    assert.deepEqual(res.names, ["mode", "detect", "retry-0"]);
+    assert.equal(t3Calls().some((c) => c.args[1] === "configure"), false);
+    assert.deepEqual(pyCalls(), []);
+    assert.deepEqual(getT3State().threads["t-err"].config, beforeConfig);
+
+    const sendCalls = t3Calls().filter((c) => c.args[1] === "send");
+    assert.equal(sendCalls.length, 1);
+    assert.deepEqual(sendCalls[0].args, ["thread", "send", "--json", "t-err", "-"]);
+    assert.equal(sendCalls[0].stdin, expectedRetryMessage("t-err", errorClass));
+
+    const saved = rows.get("quota-resume/retry/t-err");
+    assert.equal(saved.attempts.length, 1);
+    assert.equal(saved.attempts[0].runId, "run:thread:mcp%3Alaunch%3At-err:ordinal:1");
+  });
+}
+
+for (const [label, errorClass] of [
+  ["permission_error", "permission_error"],
+  ["validation_error", "validation_error"],
+  ["unknown", "unknown"],
+  ["null", null],
+  ["Object.prototype のキー constructor", "constructor"],
+  ["Object.prototype のキー toString", "toString"],
+]) {
+  test(`再実行の対象外分類（${label}）は retry-mode が on でも送らない`, async () => {
+    rows.set("quota-resume/retry-mode", "on");
+    addRetryThread("t-skip-class", { errorClass });
+    assert.ok((await execute()).skipped);
+    assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+    assert.equal(rows.has("quota-resume/retry/t-skip-class"), false);
+    assert.deepEqual(startedRuns, []);
+  });
+}
+
+for (const [label, options] of [
+  ["status が completed", { list: { status: "completed" }, show: { status: "completed" } }],
+  ["list で settled", { list: { settled: true }, show: { settled: true } }],
+  ["show だけ settled", { show: { settled: true } }],
+  ["show だけ snoozed", { show: { snoozed: true } }],
+  ["list で archivedAt あり", { list: { archivedAt: isoOffset(-HOUR_MS) } }],
+  ["show で archived", { show: { archived: true } }],
+  ["list で waitingForInput", { list: { waitingForInput: true } }],
+  ["show で pendingRequestCount > 0", { show: { pendingRequestCount: 1 } }],
+  ["relationshipToParent あり", { list: { relationshipToParent: { parentId: "p1" } } }],
+  ["show で delegatedFrom あり", { show: { delegatedFrom: { environmentId: "env-1" } } }],
+  ["creationSource が web", { list: { creationSource: "web" } }],
+  ["元の instance 名が書式外", { show: { providerInstanceId: "claude-1" } }],
+  ["元の model 名に改行混入", { show: { model: "claude-sonnet-5-6\ninjected" } }],
+]) {
+  test(`再実行でも共通の除外条件（${label}）を共有して除外する`, async () => {
+    rows.set("quota-resume/retry-mode", "on");
+    addRetryThread("t-retry-excluded", options);
+    assert.ok((await execute()).skipped);
+    assert.equal(t3Calls().some((c) => c.args[1] === "configure" || c.args[1] === "send"), false);
+  });
+}
+
+test("再実行でもオーケストレーターの threadId は除外する", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  for (const id of Object.values(TARGETS)) addRetryThread(id);
+  assert.ok((await execute()).skipped);
+  assert.equal(t3Calls().some((c) => c.args[1] === "show" || c.args[1] === "send"), false);
+});
+
+for (const [label, modeVal, retryVal, expected] of [
+  ["mode=off × retry-mode=on", "off", "on", { skipped: true, switchSent: false, retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=未設定 × retry-mode=on", undefined, "on", { skipped: true, switchSent: false, retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=off", "on", "off", { skipped: false, switchOutcome: "sent", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=未設定", "on", undefined, { skipped: false, switchOutcome: "sent", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=未知文字列", "on", "auto", { skipped: false, switchOutcome: "sent", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=数値", "on", 1, { skipped: false, switchOutcome: "sent", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=null", "on", null, { skipped: false, switchOutcome: "sent", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=record × retry-mode=off", "record", "off", { skipped: false, switchOutcome: "would-switch", retryOutcome: null, cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=record", "on", "record", { skipped: false, switchOutcome: "sent", retryOutcome: "would-retry", cleaned: false, retryCard: false }],
+  ["mode=record × retry-mode=on", "record", "on", { skipped: false, switchOutcome: "would-switch", retryOutcome: "would-retry", cleaned: false, retryCard: false }],
+  ["mode=record × retry-mode=record", "record", "record", { skipped: false, switchOutcome: "would-switch", retryOutcome: "would-retry", cleaned: false, retryCard: false }],
+  ["mode=on × retry-mode=on", "on", "on", { skipped: false, switchOutcome: "sent", retryOutcome: "retry-sent", cleaned: true, retryCard: true }],
+]) {
+  test(`mode と retry-mode の組み合わせ（${label}）が仕様どおりに畳み込まれる`, async () => {
+    if (modeVal === undefined) rows.delete("quota-resume/mode");
+    else rows.set("quota-resume/mode", modeVal);
+    if (retryVal === undefined) rows.delete("quota-resume/retry-mode");
+    else rows.set("quota-resume/retry-mode", retryVal);
+
+    const expiredAt = isoOffset(-8 * DAY_MS);
+    rows.set("quota-resume/retry/t-expired-retry", { attempts: [{ runId: "r0", at: expiredAt }] });
+    rows.set("quota-resume/retry/t-retry-lim", {
+      attempts: [
+        { runId: "r1", at: isoOffset(-2 * HOUR_MS) },
+        { runId: "r2", at: isoOffset(-1 * HOUR_MS) },
+      ],
+    });
+    addThread("t-sw");
+    addRetryThread("t-rt");
+    addRetryThread("t-retry-lim");
+
+    const res = await execute();
+    if (expected.skipped) {
+      assert.ok(res.skipped);
+      assert.deepEqual(t3Calls(), []);
+      assert.equal(rows.has("quota-resume/retry/t-expired-retry"), true);
+      assert.deepEqual(startedRuns, []);
+      return;
+    }
+
+    const byId = Object.fromEntries(res.value.actions.map((a) => [a.threadId, a.outcome]));
+    assert.equal(byId["t-sw"], expected.switchOutcome);
+    if (expected.retryOutcome === null) {
+      assert.equal("t-rt" in byId, false);
+      assert.equal("t-retry-lim" in byId, false);
+    } else {
+      assert.equal(byId["t-rt"], expected.retryOutcome);
+      assert.equal(byId["t-retry-lim"], "retry-limit");
+    }
+    assert.equal(!rows.has("quota-resume/retry/t-expired-retry"), expected.cleaned);
+    assert.equal(
+      startedRuns.some((r) => r.payload.reason === "retry-limit" && r.payload.threadId === "t-retry-lim"),
+      expected.retryCard,
+    );
+  });
+}
+
+test("再実行の経過時間は 15 分以上かつ 6 時間以内だけが対象になり、6 時間超はカードも出さず、切り替えは 6 時間超でも動く", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-under-15m", { list: { updatedAt: isoOffset(-14 * MINUTE_MS - 50_000) } });
+  addRetryThread("t-at-15m", { list: { updatedAt: isoOffset(-15 * MINUTE_MS - 1_000) } });
+  addRetryThread("t-within-6h", { list: { updatedAt: isoOffset(-6 * HOUR_MS + 15_000) } });
+  addRetryThread("t-over-6h", { list: { updatedAt: isoOffset(-6 * HOUR_MS - 1_000) } });
+  rows.set("quota-resume/retry/t-over-6h-lim", {
+    attempts: [
+      { runId: "r1", at: isoOffset(-7 * HOUR_MS) },
+      { runId: "r2", at: isoOffset(-6 * HOUR_MS - 30 * MINUTE_MS) },
+    ],
+  });
+  addRetryThread("t-over-6h-lim", { list: { updatedAt: isoOffset(-6 * HOUR_MS - 1_000) } });
+  addThread("t-switch-over-6h", { list: { updatedAt: isoOffset(-8 * HOUR_MS) } });
+
+  const res = await execute();
+  assert.deepEqual(
+    res.value.actions.map((a) => [a.threadId, a.outcome]),
+    [
+      ["t-switch-over-6h", "sent"],
+      ["t-at-15m", "retry-sent"],
+      ["t-within-6h", "retry-sent"],
+    ],
+  );
+  assert.deepEqual(startedRuns, []);
+});
+
+test("同じ runId へは二度送らず、直近 24 時間で 2 回送ったあとの 3 回目の失敗は retry-limit でカードを出す（24 時間経過後は再び可）", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-rate-retry", { show: { latestRunId: "run-1" } });
+
+  const first = await execute("quota-resume", undefined, { runId: "main-1" });
+  assert.equal(first.value.actions[0].outcome, "retry-sent");
+
+  // 同じ run-1 で失敗状態に戻っていても台帳にあるため二度送らない
+  const st1 = getT3State();
+  Object.assign(st1.threads["t-rate-retry"].show, { status: "failed", lastErrorClass: "provider_error", latestRunId: "run-1" });
+  setT3State(st1);
+  assert.ok((await execute("quota-resume", undefined, { runId: "main-1b" })).skipped);
+
+  // 2 回目の別 runId は再実行する
+  const st2 = getT3State();
+  Object.assign(st2.threads["t-rate-retry"].show, { status: "failed", lastErrorClass: "transport_error", latestRunId: "run-2" });
+  setT3State(st2);
+  const second = await execute("quota-resume", undefined, { runId: "main-2" });
+  assert.equal(second.value.actions[0].outcome, "retry-sent");
+  assert.equal(rows.get("quota-resume/retry/t-rate-retry").attempts.length, 2);
+  assert.deepEqual(startedRuns, []);
+
+  // 24 時間以内の 3 回目（run-3）は送らず retry-limit カードを出す（次の回でも同じカードは抑止）
+  const st3 = getT3State();
+  Object.assign(st3.threads["t-rate-retry"].show, { status: "failed", lastErrorClass: "provider_error", latestRunId: "run-3" });
+  setT3State(st3);
+  const third = await execute("quota-resume", undefined, { runId: "main-3" });
+  assert.deepEqual(third.value.actions, [
+    {
+      threadId: "t-rate-retry",
+      from: "antigravity/claude-opus-5-5",
+      to: "antigravity/claude-opus-5-5",
+      outcome: "retry-limit",
+    },
+  ]);
+  assert.equal(rows.get("quota-resume/retry/t-rate-retry").attempts.length, 2);
+  assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "retry-limit", threadId: "t-rate-retry" }]);
+
+  await execute("quota-resume", undefined, { runId: "main-3b" });
+  assert.equal(startedRuns.length, 1);
+
+  // 古い 1 回目が 24 時間を過ぎれば再び送れる
+  rows.set("quota-resume/retry/t-rate-retry", {
+    attempts: [
+      { runId: "run-1", at: isoOffset(-25 * HOUR_MS) },
+      { runId: "run-2", at: isoOffset(-2 * HOUR_MS) },
+    ],
+  });
+  const allowed = await execute("quota-resume", undefined, { runId: "main-4" });
+  assert.equal(allowed.value.actions[0].outcome, "retry-sent");
+});
+
+for (const [label, mutateShow] of [
+  ["分類が transport_error に変わった", { lastErrorClass: "transport_error" }],
+  ["分類が usage_limit に変わった", { lastErrorClass: "usage_limit" }],
+  ["分類が permission_error に変わった", { lastErrorClass: "permission_error" }],
+  ["分類が null に変わった", { lastErrorClass: null }],
+  ["latestRunId が変わった", { latestRunId: "run-other" }],
+  ["providerInstanceId が変わった", { providerInstanceId: "claudeAgent" }],
+  ["model が変わった", { model: "gemini-4-neon" }],
+  ["status が running に変わった", { status: "running" }],
+  ["settled になった", { settled: true }],
+  ["snoozed になった", { snoozed: true }],
+  ["archived になった", { archived: true }],
+  ["pendingRequestCount が増えた", { pendingRequestCount: 1 }],
+  ["delegatedFrom が付いた", { delegatedFrom: "env-1" }],
+  ["relationshipToParent が付いた", { relationshipToParent: "fork" }],
+  ["creationSource が web に変わった", { creationSource: "web" }],
+]) {
+  test(`再実行直前の show で${label}ら送らない`, async () => {
+    rows.set("quota-resume/retry-mode", "on");
+    addRetryThread("t-pre-change", { errorClass: "provider_error" });
+    addFault("show:t-pre-change", { once: true });
+    addFault("show:t-pre-change", { once: true, mutateShow });
+
+    const res = await execute();
+    assert.deepEqual(res.value.actions, [
+      {
+        threadId: "t-pre-change",
+        from: "antigravity/claude-opus-5-5",
+        to: "antigravity/claude-opus-5-5",
+        outcome: "retry-changed",
+      },
+    ]);
+    assert.equal(t3Calls().some((c) => c.args[1] === "send" || c.args[1] === "configure"), false);
+    assert.equal(rows.has("quota-resume/retry/t-pre-change"), false);
+  });
+}
+
+for (const [label, mutateStore] of [
+  ["mode が off に変わった", () => rows.set("quota-resume/mode", "off")],
+  ["mode が record に変わった", () => rows.set("quota-resume/mode", "record")],
+  ["retry-mode が off に変わった", () => rows.set("quota-resume/retry-mode", "off")],
+  ["retry-mode が record に変わった", () => rows.set("quota-resume/retry-mode", "record")],
+  ["retry-mode が消された", () => rows.delete("quota-resume/retry-mode")],
+  ["再実行の台帳が壊れた", () => rows.set("quota-resume/retry/t-store-change", "corrupted")],
+  ["切り替え側の台帳が壊れた", () => rows.set("quota-resume/thread/t-store-change", "corrupted")],
+]) {
+  test(`再実行直前に store の${label}ら送らない`, async () => {
+    rows.set("quota-resume/retry-mode", "on");
+    addRetryThread("t-store-change");
+    const res = await execute("quota-resume", undefined, {
+      beforeStep: (name) => name === "retry-0" && mutateStore(),
+    });
+    assert.equal(res.value.actions[0].outcome, "retry-changed");
+    assert.equal(t3Calls().some((c) => c.args[1] === "send" || c.args[1] === "configure"), false);
+    assert.deepEqual(startedRuns, []);
+  });
+}
+
+test("再実行の send が失敗し新しい回もできていなければ retry-send-failed カードを出し、同じ失敗へは送り直さない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-send-fail");
+  addFault("send:t-retry-send-fail", { code: 1 });
+
+  const res = await execute("quota-resume", undefined, { runId: "run-r-fail-1" });
+  assert.deepEqual(res.value.actions, [
+    {
+      threadId: "t-retry-send-fail",
+      from: "antigravity/claude-opus-5-5",
+      to: "antigravity/claude-opus-5-5",
+      outcome: "retry-send-failed",
+    },
+  ]);
+  assert.equal(rows.get("quota-resume/retry/t-retry-send-fail").attempts.length, 1);
+  assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "retry-send-failed", threadId: "t-retry-send-fail" }]);
+
+  rmSync(T3_CALLS, { force: true });
+  assert.ok((await execute("quota-resume", undefined, { runId: "run-r-fail-2" })).skipped);
+  assert.equal(t3Calls().some((c) => c.args[1] === "send"), false);
+});
+
+test("再実行の send が失敗しても直後の show で新しい回ができていれば retry-sent 扱いにしカードを出さない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-timeout-sent");
+  addFault("send:t-retry-timeout-sent", { code: 1, advanceRunBeforeFail: "run-advanced-2", once: true });
+
+  const res = await execute();
+  assert.equal(res.value.actions[0].outcome, "retry-sent");
+  assert.equal(rows.get("quota-resume/retry/t-retry-timeout-sent").attempts.length, 1);
+  assert.deepEqual(startedRuns, []);
+});
+
+test("再実行の send 失敗後に show も失敗したら retry-unconfirmed カードを出し、次回も二重送信しない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-unconfirmed");
+  addFault("show:t-retry-unconfirmed", { once: true });
+  addFault("show:t-retry-unconfirmed", { once: true });
+  addFault("show:t-retry-unconfirmed", { code: 1, once: true });
+  addFault("send:t-retry-unconfirmed", { code: 1, once: true });
+
+  const res = await execute("quota-resume", undefined, { runId: "run-r-unc-1" });
+  assert.equal(res.value.actions[0].outcome, "retry-unconfirmed");
+  assert.equal(rows.get("quota-resume/retry/t-retry-unconfirmed").attempts.length, 1);
+  assert.deepEqual(startedRuns.map((r) => r.payload), [{ reason: "retry-unconfirmed", threadId: "t-retry-unconfirmed" }]);
+
+  assert.ok((await execute("quota-resume", undefined, { runId: "run-r-unc-2" })).skipped);
+});
+
+for (const [reason, snippet] of [
+  ["retry-limit", /再実行上限（2 回）/],
+  ["retry-send-failed", /新しい回ができなかった/],
+  ["retry-unconfirmed", /再実行文の送信後にスレッドの状態を確かめられなかった/],
+]) {
+  test(`quota-resume-alert は ${reason} の質問カードを 20 時間で出す`, async () => {
+    const res = await execute(
+      "quota-resume-alert",
+      { reason, threadId: "t-retry-card" },
+      { answer: ({ choices }) => choices[0] },
+    );
+    assert.deepEqual(res.value, { acknowledged: true });
+    assert.equal(res.card.timeout, "20 hours");
+    assert.match(res.card.title, /t-retry-card/);
+    assert.match(res.card.title, snippet);
+    assertNoLeaks(res.card);
+  });
+}
+
+test("再実行の step が記録直前に落ちて 2 回走っても結果が一致し二重送信しない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-idem");
+  const res = await execute("quota-resume", undefined, { crash: true });
+  assert.equal(res.value.actions[0].outcome, "retry-sent");
+  assert.equal(t3Calls().filter((c) => c.args[1] === "send").length, 1);
+});
+
+test("再実行の台帳を書いた直後（送信未完了）に落ちて step がやり直されたら、送らずに retry-unconfirmed カードを出す", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-half-unsent", { show: { latestRunId: "run-half-1" } });
+  const unsent = await execute("quota-resume", undefined, {
+    runId: "run-half-a",
+    beforeStep: (name) => {
+      if (name === "retry-0") {
+        rows.set("quota-resume/retry/t-retry-half-unsent", {
+          attempts: [{ runId: "run-half-1", at: isoOffset(-MINUTE_MS) }],
+        });
+      }
+    },
+  });
+  assert.equal(unsent.value.actions[0].outcome, "retry-unconfirmed");
+  assert.equal(t3Calls().some((c) => c.args[1] === "send"), false);
+  assert.deepEqual(startedRuns.map((r) => r.payload), [
+    { reason: "retry-unconfirmed", threadId: "t-retry-half-unsent" },
+  ]);
+});
+
+test("再実行の送信成功後に落ちて step がやり直されたら、二重送信せず retry-sent を返してカードを出さない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-half-sent", { project: "repo-b", show: { latestRunId: "run-half-2" } });
+  const sent = await execute("quota-resume", undefined, {
+    runId: "run-half-b",
+    beforeStep: (name) => {
+      if (name === "retry-0") {
+        rows.set("quota-resume/retry/t-retry-half-sent", {
+          attempts: [{ runId: "run-half-2", at: isoOffset(-MINUTE_MS) }],
+        });
+        const state = getT3State();
+        state.threads["t-retry-half-sent"].show.latestRunId = "run-half-2-resumed";
+        state.threads["t-retry-half-sent"].show.status = "running";
+        setT3State(state);
+      }
+    },
+  });
+  assert.equal(sent.value.actions[0].outcome, "retry-sent");
+  assert.equal(t3Calls().filter((c) => c.args[1] === "send").length, 0);
+  assert.deepEqual(startedRuns, []);
+});
+
+test("retry-0 の step 自体が失敗しても生の例外文を漏らさずに終える", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  addRetryThread("t-retry-break");
+  assertNoLeaks(await execute("quota-resume", undefined, { breakStep: "retry-0" }));
+});
+
+test("壊れた台帳の扱い: retry 台帳や thread 台帳が壊れたスレッドは再実行せず、retry 台帳が壊れていても切り替えは変えない", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  for (const [id, broken] of [
+    ["t-rb-str", "bad"],
+    ["t-rb-arr", { attempts: "bad" }],
+    ["t-rb-run", { attempts: [{ runId: "bad id", at: isoOffset(-MINUTE_MS) }] }],
+    ["t-rb-date", { attempts: [{ runId: "r1", at: "2027-02-30T00:00:00Z" }] }],
+    ["t-rb-extra", { attempts: [], unexpected: true }],
+    ["t-rb-item-extra", { attempts: [{ runId: "r1", at: isoOffset(-MINUTE_MS), extra: 1 }] }],
+  ]) {
+    rows.set(`quota-resume/retry/${id}`, broken);
+    addRetryThread(id);
+  }
+  // 切り替え側の台帳が壊れているスレッドも再実行しない
+  rows.set("quota-resume/thread/t-sw-broken-on-retry", "corrupted-switch-ledger");
+  addRetryThread("t-sw-broken-on-retry");
+
+  // 再実行側の台帳が壊れていても usage_limit の切り替えはそのまま動く
+  rows.set("quota-resume/retry/t-sw-with-broken-retry", "corrupted-retry-ledger");
+  addThread("t-sw-with-broken-retry");
+
+  addRetryThread("t-retry-ok");
+
+  const res = await execute();
+  assert.deepEqual(
+    res.value.actions.map((a) => [a.threadId, a.outcome]),
+    [
+      ["t-sw-with-broken-retry", "sent"],
+      ["t-retry-ok", "retry-sent"],
+    ],
+  );
+  assert.equal(rows.get("quota-resume/retry/t-rb-str"), "bad");
+  assert.equal(rows.get("quota-resume/thread/t-sw-broken-on-retry"), "corrupted-switch-ledger");
+  assert.equal(rows.get("quota-resume/retry/t-sw-with-broken-retry"), "corrupted-retry-ledger");
+});
+
+test("7 日を過ぎた retry 台帳の要素は有効な retry-mode が on のときだけ掃除し、空になった行は消す", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  const recentAt = isoOffset(-6 * DAY_MS);
+  const oldAt = isoOffset(-7 * DAY_MS - MINUTE_MS);
+  rows.set("quota-resume/retry/t-r-empty", { attempts: [{ runId: "r1", at: oldAt }] });
+  rows.set("quota-resume/retry/t-r-keep", {
+    attempts: [
+      { runId: "r-old", at: oldAt },
+      { runId: "r-recent", at: recentAt },
+    ],
+  });
+
+  assert.ok((await execute()).skipped);
+  assert.equal(rows.has("quota-resume/retry/t-r-empty"), false);
+  assert.deepEqual(rows.get("quota-resume/retry/t-r-keep"), {
+    attempts: [{ runId: "r-recent", at: recentAt }],
+  });
+});
+
+test("1 回の実行では切り替えを先に処理してから再実行し、送信は合わせて 3 本まで（上限で飛ばした分は数えない）", async () => {
+  rows.set("quota-resume/retry-mode", "on");
+  // project 順では ai の再実行候補が先に出ても、切り替えを先に処理することを確かめる
+  rows.set("quota-resume/retry/r-lim", {
+    attempts: [
+      { runId: "x1", at: isoOffset(-2 * HOUR_MS) },
+      { runId: "x2", at: isoOffset(-1 * HOUR_MS) },
+    ],
+  });
+  addRetryThread("r-lim", { project: "ai" });
+  addRetryThread("r-1", { project: "ai" });
+  addRetryThread("r-2", { project: "repo-b" });
+  addThread("s-1", { project: "repo-c" });
+  addThread("s-2", { project: "repo-d" });
+
+  const first = await execute("quota-resume", undefined, { runId: "mix-1" });
+  assert.deepEqual(
+    first.value.actions.map((a) => [a.threadId, a.outcome]),
+    [
+      ["s-1", "sent"],
+      ["s-2", "sent"],
+      ["r-lim", "retry-limit"],
+      ["r-1", "retry-sent"],
+    ],
+  );
+  assert.deepEqual(first.names, [
+    "mode",
+    "detect",
+    "models",
+    "config-0",
+    "switch-0",
+    "config-1",
+    "switch-1",
+    "retry-0",
+    "retry-1",
+    "alerts",
+  ]);
+  const configuredThreads = t3Calls()
+    .filter((c) => c.args[1] === "configure")
+    .map((c) => c.args[c.args.indexOf("--json") + 1]);
+  assert.ok(configuredThreads.every((id) => id === "s-1" || id === "s-2"));
+
+  const second = await execute("quota-resume", undefined, { runId: "mix-2" });
+  assert.deepEqual(
+    second.value.actions.map((a) => [a.threadId, a.outcome]),
+    [
+      ["r-lim", "retry-limit"],
+      ["r-2", "retry-sent"],
+    ],
+  );
+});
